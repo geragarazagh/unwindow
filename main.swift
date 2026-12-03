@@ -1,0 +1,221 @@
+// Winmin: one shortcut (⌃⌥Esc by default) and every window is gone, on every Space, full screen included; only the
+// desktop is left. Nothing comes back by the shortcut: apps return the usual way, by a click in the Dock or ⌘Tab.
+//
+// Why it is built this way (macOS 27.2, measured on a Mac with about 30 apps, 27 windows and 2 desktops):
+// - Apps are hidden (NSRunningApplication.hide, the same as ⌘H), not minimized: hiding is instant (about 70 ms for
+//   every app together), has no animation, piles nothing up in the Dock, and an app comes back whole with all its
+//   windows. macOS's own Show Desktop only slides windows aside and brings them back on the next click.
+// - The shortcut is a Carbon hot key (RegisterEventHotKey): no Input Monitoring.
+// - Finder refuses hide() when it is the last app left, so its windows are minimized instead, by AppleScript (one
+//   Automation prompt, «Winmin wants to control Finder»). Finder drops a minimize sent while another window is still
+//   animating (4 windows: 2 stayed), hence the re-check loop.
+// - A full-screen window keeps its own Space when its app is hidden. Those windows are first taken out of full screen,
+//   which needs Accessibility, and two calls Apple does not document (see FullScreen below). Without Accessibility
+//   everything else is still hidden and full-screen windows stay where they are.
+// - Extra desktops (Desktop 2 and so on) stay, empty: macOS gives apps no way to remove a Space.
+// - A modal alert an app shows while it launches (Music's «Choose Library») can't be hidden.
+//
+// No network except Sparkle's daily update check, no logs, no files; the app keeps only its shortcut and the
+// "launched" flag of its window in UserDefaults.
+
+import AppKit
+import ApplicationServices
+import Carbon.HIToolbox
+
+let me = getpid()
+
+// What one press did, for the command line and for tests.
+struct ClearResult {
+    var hiddenApps = 0
+    var fullScreenWindows = 0     // full-screen windows found on other Spaces
+    var leftFullScreen = 0        // of those, the ones taken out of full screen
+    var finderWindows = false     // Finder had windows on screen and was asked to minimize them
+    var accessibility = true      // false: full-screen windows were found but the app may not use Accessibility
+    var milliseconds = 0
+}
+
+// PIDs of regular apps with a normal (layer 0) window on the current Space; menu bar, Dock, overlays excluded.
+func windowOwners() -> Set<pid_t> {
+    let regular = Set(NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }.map { $0.processIdentifier })
+    guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [] }
+    var out = Set<pid_t>()
+    for w in list where (w[kCGWindowLayer as String] as? Int) == 0 {
+        if let pid = w[kCGWindowOwnerPID as String] as? pid_t, regular.contains(pid), pid != me { out.insert(pid) }
+    }
+    return out
+}
+
+// Normal windows of other regular apps on the current Space: what a person still sees after a press.
+func visibleWindowCount() -> Int {
+    let regular = Set(NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }.map { $0.processIdentifier })
+    guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return 0 }
+    return list.filter {
+        ($0[kCGWindowLayer as String] as? Int) == 0 && ($0[kCGWindowOwnerPID as String] as? pid_t).map { regular.contains($0) && $0 != me } == true
+    }.count
+}
+
+// Full screen: the two undocumented calls, kept in one place. Both are looked up at run time (dlsym), so a macOS that
+// drops or renames one leaves full-screen windows alone instead of crashing the app.
+enum FullScreen {
+    // CGSCopyManagedDisplaySpaces (CoreGraphics, read-only): every display's Spaces; a full-screen Space is type 4 and
+    // names its owner (pid) and its window (fs_wid). Hidden apps keep their full-screen Space, so they are found here.
+    static func windows() -> [pid_t: [UInt32]] {
+        typealias Conn = @convention(c) () -> Int32
+        typealias Copy = @convention(c) (Int32) -> Unmanaged<CFArray>?
+        guard let h = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_NOW),
+              let c = dlsym(h, "CGSMainConnectionID"), let f = dlsym(h, "CGSCopyManagedDisplaySpaces"),
+              let arr = unsafeBitCast(f, to: Copy.self)(unsafeBitCast(c, to: Conn.self)())?.takeRetainedValue() as? [[String: Any]]
+        else { return [:] }
+        var out = [pid_t: [UInt32]]()
+        for d in arr { for sp in (d["Spaces"] as? [[String: Any]]) ?? [] where (sp["type"] as? Int) == 4 {
+            if let pid = sp["pid"] as? Int, let wid = sp["fs_wid"] as? Int, pid_t(pid) != me { out[pid_t(pid), default: []].append(UInt32(wid)) }
+        } }
+        return out
+    }
+
+    // Accessibility lists only the windows of the current Space, so a full-screen window elsewhere is reached through
+    // a remote token (pid, 0, 'coco', element id) made by _AXUIElementCreateWithRemoteToken, scanning element ids until
+    // every wanted window is found (about 0.6 s at worst for one app; the way yabai does it, with SIP on).
+    // _AXUIElementGetWindow maps an element to its window id. Setting the public AXFullScreen attribute to false
+    // removes the window's Space. Returns how many windows were taken out.
+    typealias MakeEl = @convention(c) (CFData) -> Unmanaged<AXUIElement>?
+    typealias GetWid = @convention(c) (AXUIElement, UnsafeMutablePointer<UInt32>) -> AXError
+    nonisolated(unsafe) static let ax = dlopen("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices", RTLD_NOW)
+    static let makeEl = ax.flatMap { dlsym($0, "_AXUIElementCreateWithRemoteToken") }.map { unsafeBitCast($0, to: MakeEl.self) }
+    static let getWid = ax.flatMap { dlsym($0, "_AXUIElementGetWindow") }.map { unsafeBitCast($0, to: GetWid.self) }
+
+    static func leave(pid: pid_t, windows: [UInt32]) -> Int {
+        guard let makeEl, let getWid else { return 0 }
+        var left = Set(windows)
+        for eid in UInt64(0)..<0x7fff where !left.isEmpty {
+            var d = Data(count: 20)
+            d.withUnsafeMutableBytes { p in
+                p.storeBytes(of: Int32(pid), toByteOffset: 0, as: Int32.self)
+                p.storeBytes(of: Int32(0), toByteOffset: 4, as: Int32.self)
+                p.storeBytes(of: Int32(0x636f636f), toByteOffset: 8, as: Int32.self)   // 'coco'
+                p.storeBytes(of: eid, toByteOffset: 12, as: UInt64.self)
+            }
+            guard let el = makeEl(d as CFData)?.takeRetainedValue() else { continue }
+            var role: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(el, kAXRoleAttribute as CFString, &role) == .success,
+                  (role as? String) == "AXWindow" else { continue }
+            var wid: UInt32 = 0
+            guard getWid(el, &wid) == .success, left.contains(wid) else { continue }
+            AXUIElementSetAttributeValue(el, "AXFullScreen" as CFString, kCFBooleanFalse)
+            left.remove(wid)
+        }
+        return windows.count - left.count
+    }
+}
+
+@MainActor enum Clear {
+    static var busy = false
+    static var asked = false
+
+    // One press. `done` gets what happened once everything is hidden (at once, or after the full-screen exits).
+    static func run(prompt: Bool, done: ((ClearResult) -> Void)? = nil) {
+        if busy { return }   // a second press during the full-screen exit would only cut it short
+        let start = CACurrentMediaTime()
+        var r = ClearResult()
+        let others = NSWorkspace.shared.runningApplications.filter {
+            $0.activationPolicy == .regular && !$0.isTerminated && $0.processIdentifier != me && $0.bundleIdentifier != "com.apple.finder"
+        }
+        let fs = Array(FullScreen.windows())
+        r.fullScreenWindows = fs.reduce(0) { $0 + $1.value.count }
+        func finish(_ r: ClearResult) {
+            var r = r
+            hide(others, &r)
+            r.milliseconds = Int((CACurrentMediaTime() - start) * 1000)
+            done?(r)
+        }
+        if fs.isEmpty { finish(r); return }
+        guard AXIsProcessTrusted() else {
+            r.accessibility = false
+            // Apple's own prompt, once per launch, the first time a full-screen window is met: the rest is hidden anyway.
+            if prompt && !asked {
+                asked = true
+                _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary)
+            }
+            finish(r); return
+        }
+        busy = true
+        // All exits are sent at once; macOS animates them (about 0.7 s), and an app hidden mid-animation keeps its Space,
+        // so the hiding waits 0.9 s.
+        DispatchQueue.global(qos: .userInteractive).async {
+            let counts = UnsafeMutableBufferPointer<Int>.allocate(capacity: fs.count)
+            counts.initialize(repeating: 0)
+            DispatchQueue.concurrentPerform(iterations: fs.count) { i in counts[i] = FullScreen.leave(pid: fs[i].key, windows: fs[i].value) }
+            let n = counts.reduce(0, +)
+            counts.deallocate()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+                MainActor.assumeIsolated {
+                    var r = r
+                    r.leftFullScreen = n
+                    busy = false
+                    finish(r)
+                }
+            }
+        }
+    }
+
+    static func hide(_ others: [NSRunningApplication], _ r: inout ClearResult) {
+        for app in others where !app.isHidden { app.hide(); r.hiddenApps += 1 }
+        let finder = NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == "com.apple.finder" }
+        if let f = finder, windowOwners().contains(f.processIdentifier) {
+            r.finderWindows = true
+            finderScript("""
+                repeat 12 times
+                    set ids to {}
+                    try
+                        set ids to id of every window whose collapsed is false
+                    end try
+                    if ids is {} then exit repeat
+                    repeat with i in ids
+                        try
+                            set collapsed of window id i to true
+                        end try
+                    end repeat
+                    delay 0.1
+                end repeat
+                """)
+        }
+    }
+
+    static func finderScript(_ body: String) {
+        var err: NSDictionary?
+        if NSAppleScript(source: "tell application \"Finder\"\n\(body)\nend tell")?.executeAndReturnError(&err) == nil {
+            NSLog("Winmin: Finder did not minimize its windows: \(err ?? [:])")
+        }
+    }
+}
+
+@MainActor final class App: NSObject, NSApplicationDelegate {
+    var window: AppWindow?
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        window = AppWindow(name: "Winmin", github: "https://github.com/geragarazagh/winmin",
+                           defaultShortcut: Shortcut(key: kVK_Escape, mods: controlKey | optionKey)) { [weak self] in
+            // The app's own window goes too: after a press only the desktop is left.
+            self?.window?.panel.orderOut(nil)
+            Clear.run(prompt: true)
+        }
+    }
+
+    func applicationShouldHandleReopen(_ a: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        window?.show()
+        return false
+    }
+}
+
+startInBackgroundIfAtLogin()
+
+let args = CommandLine.arguments
+_ = MainActor.assumeIsolated { runWinminCLI(args) }
+
+MainActor.assumeIsolated {
+    let app = NSApplication.shared
+    let delegate = App()
+    app.delegate = delegate
+    app.setActivationPolicy(.accessory)
+    app.run()
+}

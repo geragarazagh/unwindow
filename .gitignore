@@ -1,0 +1,7 @@
+.DS_Store
+Winmin.app
+vendor/Sparkle.framework
+*.dmg
+.release
+appcast.xml
+test/probe
