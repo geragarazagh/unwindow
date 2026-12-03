@@ -3,6 +3,7 @@
 //   probe unhide             unhides every regular app
 //   probe press [KEY MODS]   posts the shortcut (default ⌃⌥Esc) as a keyboard sends it
 //   probe watch [TIMEOUT]    posts the shortcut, then polls every 10 ms until nothing is left; prints the time
+//   probe fs NAME            puts the first window of the app named NAME into full screen (Accessibility of the caller)
 import AppKit
 import Carbon.HIToolbox
 
@@ -76,5 +77,11 @@ case "watch":
     usleep(1_000_000)
     let rest = windows().map { $0.0 }.joined(separator: ",")
     print(String(format: "ms %.0f windows %d fullscreen %d after1s_windows %d after1s_fullscreen %d", ms, w, f, windows().count, fullScreen()), rest)
+case "fs":
+    guard a.count > 2, let app = NSWorkspace.shared.runningApplications.first(where: { $0.localizedName == a[2] }) else { print("no app"); exit(1) }
+    let el = AXUIElementCreateApplication(app.processIdentifier)
+    var v: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(el, kAXWindowsAttribute as CFString, &v) == .success, let ws = v as? [AXUIElement], let w = ws.first else { print("no window"); exit(1) }
+    print(AXUIElementSetAttributeValue(w, "AXFullScreen" as CFString, kCFBooleanTrue).rawValue)
 default: print("?"); exit(2)
 }

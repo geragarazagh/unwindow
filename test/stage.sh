@@ -3,9 +3,11 @@
 # stage.sh setup   first time: opens the apps and windows
 # stage.sh again   after a press: unhides apps, unminimizes Finder, puts the two windows back into full screen
 cd "${0:A:h}"
-fs() {   # $1 = process name: its front window into full screen (System Events, Accessibility of the caller), then back
+# macOS 13 machines have no coreutils timeout
+whence timeout >/dev/null || timeout() { perl -e 'alarm shift; exec @ARGV' "$@"; }
+fs() {   # $1 = app name: its first window into full screen (probe fs, Accessibility of the caller), then back
   # to the desktop Space by activating Calculator there (AX sees only the current Space's windows)
-  timeout 10 osascript -e "tell application \"System Events\" to tell process \"$1\" to set value of attribute \"AXFullScreen\" of window 1 to true" >/dev/null 2>&1
+  timeout 10 ./probe fs "$1" >/dev/null
   sleep 2.2; open -a Calculator; sleep 1.5
 }
 if [ "$1" = setup ]; then

@@ -124,9 +124,21 @@ enum FullScreen {
         r.fullScreenWindows = fs.reduce(0) { $0 + $1.value.count }
         func finish(_ r: ClearResult) {
             var r = r
-            hide(others, &r)
-            r.milliseconds = Int((CACurrentMediaTime() - start) * 1000)
-            done?(r)
+            hideApps(others, &r)
+            // A window can show again after its app was hidden: a full-screen exit still animating when the hide came
+            // (bare's fixed wait alone left one in 38 presses on macOS 27 test machines, twice, and once in 20 on 13:
+            // Safari). So 0.3 s later (when a full-screen window was taken out) every app that still has a window on screen is hidden once more, before Finder's
+            // windows are minimized (that script holds the main thread for as long as the animations take), and once
+            // more after it.
+            DispatchQueue.main.asyncAfter(deadline: .now() + (r.leftFullScreen > 0 ? 0.3 : 0)) {
+                MainActor.assumeIsolated {
+                    rehide(others)
+                    minimizeFinder(&r)
+                    rehide(others)
+                    r.milliseconds = Int((CACurrentMediaTime() - start) * 1000)
+                    done?(r)
+                }
+            }
         }
         if fs.isEmpty { finish(r); return }
         guard AXIsProcessTrusted() else {
@@ -139,8 +151,10 @@ enum FullScreen {
             finish(r); return
         }
         busy = true
-        // All exits are sent at once; macOS animates them (about 0.7 s), and an app hidden mid-animation keeps its Space,
-        // so the hiding waits 0.9 s.
+        // All exits are sent at once; macOS animates them (about 0.7 s on a Mac), and an app hidden mid-animation keeps
+        // its Space, so the hiding waits 0.9 s (bare's measured value). The Space leaves CoreGraphics' list at once
+        // (0-2 ms, measured on macOS 13), so it can't tell when the animation is over; a window that shows again after
+        // the hide is caught by the re-check in finish().
         DispatchQueue.global(qos: .userInteractive).async {
             let counts = UnsafeMutableBufferPointer<Int>.allocate(capacity: fs.count)
             counts.initialize(repeating: 0)
@@ -158,8 +172,16 @@ enum FullScreen {
         }
     }
 
-    static func hide(_ others: [NSRunningApplication], _ r: inout ClearResult) {
+    static func hideApps(_ others: [NSRunningApplication], _ r: inout ClearResult) {
         for app in others where !app.isHidden { app.hide(); r.hiddenApps += 1 }
+    }
+
+    static func rehide(_ others: [NSRunningApplication]) {
+        let still = windowOwners()
+        for app in others where still.contains(app.processIdentifier) { app.hide() }
+    }
+
+    static func minimizeFinder(_ r: inout ClearResult) {
         let finder = NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == "com.apple.finder" }
         if let f = finder, windowOwners().contains(f.processIdentifier) {
             r.finderWindows = true
