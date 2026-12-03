@@ -6,9 +6,9 @@
 //   every app together), has no animation, piles nothing up in the Dock, and an app comes back whole with all its
 //   windows. macOS's own Show Desktop only slides windows aside and brings them back on the next click.
 // - The shortcut is a Carbon hot key (RegisterEventHotKey): no Input Monitoring.
-// - Finder refuses hide() when it is the last app left, so its windows are minimized instead, by AppleScript (one
-//   Automation prompt, «Winmin wants to control Finder»). Finder drops a minimize sent while another window is still
-//   animating (4 windows: 2 stayed), hence the re-check loop.
+// - Finder refuses hide() when it is the last app left, so its windows are minimized instead, by AppleScript in a child
+//   osascript, off the main thread (one Automation prompt, «Winmin wants to control Finder»). Finder drops a minimize
+//   sent while another window is still animating (4 windows: 2 stayed), hence the re-check loop.
 // - A full-screen window keeps its own Space when its app is hidden. Those windows are first taken out of full screen,
 //   which needs Accessibility, and two calls Apple does not document (see FullScreen below). Without Accessibility
 //   everything else is still hidden and full-screen windows stay where they are.
@@ -133,10 +133,11 @@ enum FullScreen {
             DispatchQueue.main.asyncAfter(deadline: .now() + (r.leftFullScreen > 0 ? 0.3 : 0)) {
                 MainActor.assumeIsolated {
                     rehide(others)
-                    minimizeFinder(&r)
-                    rehide(others)
-                    r.milliseconds = Int((CACurrentMediaTime() - start) * 1000)
-                    done?(r)
+                    r.finderWindows = minimizeFinder {
+                        rehide(others)
+                        r.milliseconds = Int((CACurrentMediaTime() - start) * 1000)
+                        done?(r)
+                    }
                 }
             }
         }
@@ -181,11 +182,20 @@ enum FullScreen {
         for app in others where still.contains(app.processIdentifier) { app.hide() }
     }
 
-    static func minimizeFinder(_ r: inout ClearResult) {
+    // Finder's windows are minimized by a child osascript, never on the main thread: an Apple event to Finder waits
+    // for the Automation prompt (or for ever, where nobody can answer it), and in-process NSAppleScript held the main
+    // thread 120 s in the monkey matrix (2026-12-03) and leaked an AEDesc. The child is stopped after 20 s; a missing or
+    // denied grant just leaves Finder's windows, everything else is already hidden. The prompt still names Winmin:
+    // macOS asks on behalf of the responsible app. Returns whether Finder had windows; `then` runs on the main thread.
+    static var finderRunning = false
+
+    static func minimizeFinder(then: @escaping @MainActor () -> Void) -> Bool {
         let finder = NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == "com.apple.finder" }
-        if let f = finder, windowOwners().contains(f.processIdentifier) {
-            r.finderWindows = true
-            finderScript("""
+        guard let f = finder, windowOwners().contains(f.processIdentifier), !finderRunning else { then(); return false }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        p.arguments = ["-e", """
+            tell application "Finder"
                 repeat 12 times
                     set ids to {}
                     try
@@ -199,15 +209,15 @@ enum FullScreen {
                     end repeat
                     delay 0.1
                 end repeat
-                """)
-        }
-    }
-
-    static func finderScript(_ body: String) {
-        var err: NSDictionary?
-        if NSAppleScript(source: "tell application \"Finder\"\n\(body)\nend tell")?.executeAndReturnError(&err) == nil {
-            NSLog("Winmin: Finder did not minimize its windows: \(err ?? [:])")
-        }
+            end tell
+            """]
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        p.terminationHandler = { _ in DispatchQueue.main.async { MainActor.assumeIsolated { finderRunning = false; then() } } }
+        do { try p.run() } catch { then(); return true }
+        finderRunning = true
+        DispatchQueue.global().asyncAfter(deadline: .now() + 20) { if p.isRunning { p.terminate() } }
+        return true
     }
 }
 
