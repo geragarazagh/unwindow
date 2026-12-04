@@ -125,8 +125,9 @@ private func wmClickMods() -> String {
     app.setActivationPolicy(.accessory)
     DispatchQueue.main.async {
         Clear.run(prompt: false) { r in
-            // Hiding is asynchronous on the window server's side: the count is taken a moment later.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            // Hiding is asynchronous on the window server's side: the count is taken a moment later, off the main
+            // thread (both lists wait for the window server).
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.5) {
                 let left = visibleWindowCount(), fsLeft = FullScreen.windows().values.reduce(0) { $0 + $1.count }
                 if json {
                     wmJSON(["hiddenApps": r.hiddenApps, "fullScreenWindows": r.fullScreenWindows, "leftFullScreen": r.leftFullScreen,

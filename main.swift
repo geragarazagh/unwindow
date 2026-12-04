@@ -39,14 +39,20 @@ struct ClearResult {
 }
 
 // PIDs of regular apps with a normal (layer 0) window on the current Space; menu bar, Dock, overlays excluded.
-func windowOwners() -> Set<pid_t> {
+// The window list is asked for in a detached task and `then` gets it on the main thread: the call waits for the
+// window server, which held the main thread up to 888 ms when it was busy (monkey matrix 2026-12-04, r26 and soak).
+@MainActor func windowOwners(then: @escaping @MainActor (Set<pid_t>) -> Void) {
     let regular = Set(NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }.map { $0.processIdentifier })
-    guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [] }
-    var out = Set<pid_t>()
-    for w in list where (w[kCGWindowLayer as String] as? Int) == 0 {
-        if let pid = w[kCGWindowOwnerPID as String] as? pid_t, regular.contains(pid), pid != me { out.insert(pid) }
+    Task { @MainActor in
+        then(await Task.detached(priority: .userInitiated) {
+            var out = Set<pid_t>()
+            let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+            for w in list where (w[kCGWindowLayer as String] as? Int) == 0 {
+                if let pid = w[kCGWindowOwnerPID as String] as? pid_t, regular.contains(pid), pid != me { out.insert(pid) }
+            }
+            return out
+        }.value)
     }
-    return out
 }
 
 // Normal windows of other regular apps on the current Space: what a person still sees after a press.
@@ -136,11 +142,14 @@ enum FullScreen {
             // more after it.
             DispatchQueue.main.asyncAfter(deadline: .now() + (r.leftFullScreen > 0 ? 0.3 : 0)) {
                 MainActor.assumeIsolated {
-                    rehide(others)
-                    r.finderWindows = minimizeFinder {
-                        rehide(others)
-                        r.milliseconds = Int((CACurrentMediaTime() - start) * 1000)
-                        done?(r)
+                    rehide(others) {
+                        minimizeFinder { had in
+                            r.finderWindows = had
+                            rehide(others) {
+                                r.milliseconds = Int((CACurrentMediaTime() - start) * 1000)
+                                done?(r)
+                            }
+                        }
                     }
                 }
             }
@@ -181,9 +190,11 @@ enum FullScreen {
         for app in others where !app.isHidden { app.hide(); r.hiddenApps += 1 }
     }
 
-    static func rehide(_ others: [NSRunningApplication]) {
-        let still = windowOwners()
-        for app in others where still.contains(app.processIdentifier) { app.hide() }
+    static func rehide(_ others: [NSRunningApplication], then: @escaping @MainActor () -> Void) {
+        windowOwners { still in
+            for app in others where still.contains(app.processIdentifier) { app.hide() }
+            then()
+        }
     }
 
     // Finder's windows: Minimize All through Accessibility when the app has it (one menu press for every window, fast,
@@ -191,7 +202,7 @@ enum FullScreen {
     // Automation prompt (or for ever, where nobody can answer it), and in-process NSAppleScript held the main thread 120 s
     // in the monkey matrix (2026-12-03) and leaked an AEDesc. The child is stopped after 20 s; a missing or denied grant
     // just leaves Finder's windows, everything else is already hidden. The prompt still names Unwindow: macOS asks on
-    // behalf of the responsible app. Returns whether Finder had windows; `then` runs on the main thread.
+    // behalf of the responsible app. `then` runs on the main thread.
     static var finderRunning = false
 
     // Finder's Minimize All, found by its key (⌥⌘M), not by its title, which follows the language. Pressed on a
@@ -225,28 +236,31 @@ enum FullScreen {
         return false
     }
 
-    static func minimizeFinder(then: @escaping @MainActor () -> Void) -> Bool {
-        let finder = NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == "com.apple.finder" }
-        guard let f = finder, windowOwners().contains(f.processIdentifier), !finderRunning else { then(); return false }
-        finderRunning = true
-        let pid = f.processIdentifier
-        if AXIsProcessTrusted() {
-            DispatchQueue.global(qos: .userInitiated).async {
-                let ok = minimizeAllFinder(pid)
-                DispatchQueue.main.async {
-                    MainActor.assumeIsolated {
-                        finderRunning = false
-                        if ok { then() } else { _ = minimizeFinderByScript(then: then) }
+    // `then` gets whether Finder had windows on screen (and was asked to minimize them).
+    static func minimizeFinder(then: @escaping @MainActor (Bool) -> Void) {
+        windowOwners { owners in
+            let finder = NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == "com.apple.finder" }
+            guard let f = finder, owners.contains(f.processIdentifier), !finderRunning else { then(false); return }
+            finderRunning = true
+            let pid = f.processIdentifier
+            if AXIsProcessTrusted() {
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let ok = minimizeAllFinder(pid)
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            finderRunning = false
+                            if ok { then(true) } else { minimizeFinderByScript { then(true) } }
+                        }
                     }
                 }
+                return
             }
-            return true
+            finderRunning = false
+            minimizeFinderByScript { then(true) }
         }
-        finderRunning = false
-        return minimizeFinderByScript(then: then)
     }
 
-    static func minimizeFinderByScript(then: @escaping @MainActor () -> Void) -> Bool {
+    static func minimizeFinderByScript(then: @escaping @MainActor () -> Void) {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
         p.arguments = ["-e", """
@@ -269,10 +283,9 @@ enum FullScreen {
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
         p.terminationHandler = { _ in DispatchQueue.main.async { MainActor.assumeIsolated { finderRunning = false; then() } } }
-        do { try p.run() } catch { then(); return true }
+        do { try p.run() } catch { then(); return }
         finderRunning = true
         DispatchQueue.global().asyncAfter(deadline: .now() + 20) { if p.isRunning { p.terminate() } }
-        return true
     }
 }
 
