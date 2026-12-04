@@ -123,14 +123,26 @@ enum FullScreen {
     static var asked = false
 
     // One press. `done` gets what happened once everything is hidden (at once, or after the full-screen exits).
+    // The Spaces list (CGSCopyManagedDisplaySpaces) waits for the window server like the window list does, so it is
+    // asked for in a detached task and the press goes on with it on the main thread; `busy` covers the wait, since a
+    // second press meanwhile would only repeat this one.
     static func run(prompt: Bool, done: ((ClearResult) -> Void)? = nil) {
         if busy { return }   // a second press during the full-screen exit would only cut it short
+        busy = true
         let start = CACurrentMediaTime()
-        var r = ClearResult()
         let others = NSWorkspace.shared.runningApplications.filter {
             $0.activationPolicy == .regular && !$0.isTerminated && $0.processIdentifier != me && $0.bundleIdentifier != "com.apple.finder"
         }
-        let fs = Array(FullScreen.windows())
+        Task { @MainActor in
+            let fs = Array(await Task.detached(priority: .userInitiated) { FullScreen.windows() }.value)
+            busy = false
+            press(fs, others, start: start, prompt: prompt, done: done)
+        }
+    }
+
+    static func press(_ fs: [(key: pid_t, value: [UInt32])], _ others: [NSRunningApplication], start: CFTimeInterval,
+                      prompt: Bool, done: ((ClearResult) -> Void)?) {
+        var r = ClearResult()
         r.fullScreenWindows = fs.reduce(0) { $0 + $1.value.count }
         func finish(_ r: ClearResult) {
             var r = r
