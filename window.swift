@@ -26,17 +26,40 @@ private let namedKeys: [Int: String] = [
     kVK_LeftArrow: "←", kVK_RightArrow: "→", kVK_UpArrow: "↑", kVK_DownArrow: "↓", kVK_Home: "↖", kVK_End: "↘",
     kVK_PageUp: "⇞", kVK_PageDown: "⇟", kVK_ForwardDelete: "⌦", kVK_Delete: "⌫", kVK_Return: "↩", kVK_Tab: "⇥", kVK_Space: "Space", kVK_Escape: "Esc"]
 
+let shortcutModifierMask = cmdKey | optionKey | controlKey | shiftKey
+
+func defaultsInt(_ d: UserDefaults, _ key: String) -> Int? {
+    guard let obj = d.object(forKey: key) else { return nil }
+    if let n = obj as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() { return Int(exactly: n) }
+    if let s = obj as? String { return Int(s) }
+    return nil
+}
+
+func loadShortcut(from d: UserDefaults = .standard, keyName: String = "key", modsName: String = "mods",
+                  default defaultShortcut: Shortcut, allowEscapeOnly: Bool = false) -> Shortcut {
+    guard d.object(forKey: keyName) != nil else { return defaultShortcut }
+    guard let key = defaultsInt(d, keyName), (0...0x7F).contains(key) else { return defaultShortcut }
+    let mods = d.object(forKey: modsName) == nil ? 0 : (defaultsInt(d, modsName) ?? -1)
+    guard mods >= 0, (mods & ~shortcutModifierMask) == 0 else { return defaultShortcut }
+    guard mods & (cmdKey | optionKey | controlKey) != 0 || functionKeys[key] != nil || (allowEscapeOnly && key == kVK_Escape) else {
+        return defaultShortcut
+    }
+    return Shortcut(key: key, mods: mods)
+}
+
 // The Latin character of a key, whatever layout is on: a shortcut reads ⌘K, not ⌘Л.
 private func keyName(_ key: Int) -> String {
     if let name = functionKeys[key] ?? namedKeys[key] { return name }
-    guard let source = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(),
+    guard (0...0x7F).contains(key), let vk = UInt16(exactly: key),
+          let source = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(),
           let raw = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return "?" }
     let data = unsafeBitCast(raw, to: CFData.self)
     let layout = unsafeBitCast(CFDataGetBytePtr(data), to: UnsafePointer<UCKeyboardLayout>.self)
     var dead: UInt32 = 0, count = 0
     var chars = [UniChar](repeating: 0, count: 4)
-    UCKeyTranslate(layout, UInt16(key), UInt16(kUCKeyActionDisplay), 0, UInt32(LMGetKbdType()),
-                   OptionBits(kUCKeyTranslateNoDeadKeysBit), &dead, 4, &count, &chars)
+    guard UCKeyTranslate(layout, vk, UInt16(kUCKeyActionDisplay), 0, UInt32(LMGetKbdType()),
+                         OptionBits(kUCKeyTranslateNoDeadKeysBit), &dead, 4, &count, &chars) == noErr,
+          count > 0 else { return "?" }
     return String(utf16CodeUnits: chars, count: count).uppercased()
 }
 
@@ -146,8 +169,8 @@ final class AppIconView: NSImageView {
         let id = Bundle.main.bundleIdentifier ?? ""
         login = SMAppService.agent(plistName: "\(id).login.plist")
         let d = UserDefaults.standard
-        shortcut = d.object(forKey: "key") == nil ? defaultShortcut : Shortcut(key: d.integer(forKey: "key"), mods: d.integer(forKey: "mods"))
-        cancelKey = d.object(forKey: "cancelKey") == nil ? defaultCancel : Shortcut(key: d.integer(forKey: "cancelKey"), mods: d.integer(forKey: "cancelMods"))
+        shortcut = loadShortcut(from: d, default: defaultShortcut)
+        cancelKey = defaultCancel.map { loadShortcut(from: d, keyName: "cancelKey", modsName: "cancelMods", default: $0, allowEscapeOnly: true) }
         // Non-activating: it takes the keys even when macOS declines to bring a background app forward.
         panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 340, height: 306 + (defaultCancel == nil ? 0 : 34) + (extra?.frame.height ?? 0)), styleMask: [.titled, .closable, .nonactivatingPanel], backing: .buffered, defer: false)
         super.init()
@@ -320,8 +343,10 @@ final class AppIconView: NSImageView {
         unregister()
         // With the window in front a Carbon key fires even though the tap took the key, and one press would count twice.
         if tapOwnsKeys { return noErr }
+        guard (0...0x7F).contains(s.key), s.mods >= 0, (s.mods & ~shortcutModifierMask) == 0,
+              let vk = UInt32(exactly: s.key), let vm = UInt32(exactly: s.mods) else { return OSStatus(paramErr) }
         let id = EventHotKeyID(signature: OSType(0x4B45_5931), id: 1)
-        return RegisterEventHotKey(UInt32(s.key), UInt32(s.mods), id, GetApplicationEventTarget(), 0, &hotKey)
+        return RegisterEventHotKey(vk, vm, id, GetApplicationEventTarget(), 0, &hotKey)
     }
 
     func unregister() {

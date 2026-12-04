@@ -25,9 +25,14 @@ import Carbon.HIToolbox
     static let shared = YellowButton()
 
     // Carbon modifier bits (as the shortcut stores them); 0 = off.
-    static let defaultMods = controlKey | shiftKey
+    nonisolated static let defaultMods = controlKey | shiftKey
+    nonisolated static func loadMods(from d: UserDefaults = .standard) -> Int {
+        guard d.object(forKey: "clickMods") != nil else { return defaultMods }
+        guard let m = defaultsInt(d, "clickMods"), m >= 0, (m & ~shortcutModifierMask) == 0 else { return defaultMods }
+        return m
+    }
     var mods: Int {
-        get { UserDefaults.standard.object(forKey: "clickMods") == nil ? Self.defaultMods : UserDefaults.standard.integer(forKey: "clickMods") }
+        get { Self.loadMods() }
         set { UserDefaults.standard.set(newValue, forKey: "clickMods"); YellowTap.wanted.store(Self.flags(newValue)); start() }
     }
     var action: (() -> Void)?
@@ -144,11 +149,15 @@ enum YellowTap {
     }
 
     // What is under the pointer, asked of Accessibility with a short limit: an app that does not answer costs 0.25 s.
+    // AXUIElementSetMessagingTimeout on the system-wide element sets the process-wide default, so reset it to 0
+    // immediately after the hit test and scope the 0.25 s limit to the returned element.
     static func isMinimizeButton(at p: CGPoint) -> Bool {
         let sys = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(sys, 0.25)
         var el: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(sys, Float(p.x), Float(p.y), &el) == .success, let el else { return false }
+        AXUIElementSetMessagingTimeout(sys, 0.25)
+        let err = AXUIElementCopyElementAtPosition(sys, Float(p.x), Float(p.y), &el)
+        AXUIElementSetMessagingTimeout(sys, 0)
+        guard err == .success, let el else { return false }
         AXUIElementSetMessagingTimeout(el, 0.25)
         var pid: pid_t = 0
         if AXUIElementGetPid(el, &pid) == .success, pid == getpid() { return false }

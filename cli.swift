@@ -56,17 +56,14 @@ private func wmShortcut() -> String {
     // Run from inside the bundle the app's own defaults are .standard; a suite named after one's own id is refused.
     let id = wmAppBundle.bundleIdentifier ?? "com.geragaraza.unwindow"
     let d = id == Bundle.main.bundleIdentifier ? .standard : UserDefaults(suiteName: id) ?? .standard
-    let set = d.object(forKey: "key") != nil
-    let key = set ? d.integer(forKey: "key") : kVK_Escape
-    let mods = set ? d.integer(forKey: "mods") : controlKey | optionKey
-    return shortcutTitle(Shortcut(key: key, mods: mods))
+    return shortcutTitle(loadShortcut(from: d, default: Shortcut(key: kVK_Escape, mods: controlKey | optionKey)))
 }
 
 // The yellow-button modifiers as the window's menu shows them («⌃⇧», or «off»).
 private func wmClickMods() -> String {
     let id = wmAppBundle.bundleIdentifier ?? "com.geragaraza.unwindow"
     let d = id == Bundle.main.bundleIdentifier ? .standard : UserDefaults(suiteName: id) ?? .standard
-    let m = d.object(forKey: "clickMods") == nil ? controlKey | shiftKey : d.integer(forKey: "clickMods")
+    let m = YellowButton.loadMods(from: d)
     if m == 0 { return "off" }
     return (m & controlKey != 0 ? "⌃" : "") + (m & optionKey != 0 ? "⌥" : "") + (m & shiftKey != 0 ? "⇧" : "") + (m & cmdKey != 0 ? "⌘" : "")
 }

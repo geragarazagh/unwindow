@@ -224,11 +224,15 @@ enum FullScreen {
     static var finderRunning = false
 
     // Finder's Minimize All, found by its key (⌥⌘M), not by its title, which follows the language. Pressed on a
-    // background thread; waits until Finder shows no window (at most 4 s). False when it is not there or did not work.
+    // background thread; caps the menu walk at 2 s so a wedged Finder cannot hang, then waits until Finder shows no
+    // window (at most 4 s). False when it is not there or did not work.
     nonisolated static func minimizeAllFinder(_ pid: pid_t) -> Bool {
+        let deadline = CACurrentMediaTime() + 2
         let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, 2)
         func get(_ el: AXUIElement, _ name: String) -> CFTypeRef? {
+            let left = deadline - CACurrentMediaTime()
+            guard left > 0.01 else { return nil }
+            AXUIElementSetMessagingTimeout(el, Float(left))
             var v: CFTypeRef?
             return AXUIElementCopyAttributeValue(el, name as CFString, &v) == .success ? v : nil
         }
@@ -236,17 +240,25 @@ enum FullScreen {
         let bar = unsafeDowncast(raw, to: AXUIElement.self)
         var item: AXUIElement?
         search: for top in (get(bar, kAXChildrenAttribute) as? [AXUIElement]) ?? [] {
+            if CACurrentMediaTime() >= deadline { break search }
             for menu in (get(top, kAXChildrenAttribute) as? [AXUIElement]) ?? [] {
+                if CACurrentMediaTime() >= deadline { break search }
                 for it in (get(menu, kAXChildrenAttribute) as? [AXUIElement]) ?? [] {
+                    if CACurrentMediaTime() >= deadline { break search }
                     // AXMenuItemCmdModifiers: 0 = ⌘ alone, bit 1 (2) = ⌥ as well.
                     if (get(it, kAXMenuItemCmdCharAttribute) as? String) == "M", (get(it, kAXMenuItemCmdModifiersAttribute) as? Int) == 2,
                        (get(it, kAXEnabledAttribute) as? Bool) == true { item = it; break search }
                 }
             }
         }
-        guard let item, AXUIElementPerformAction(item, kAXPressAction as CFString) == .success else { return false }
-        let t0 = Date()
-        while Date().timeIntervalSince(t0) < 4 {
+        guard let item, CACurrentMediaTime() < deadline else { return false }
+        // The item has its own limit (the app element's does not carry over). A reply later than that is not a failed
+        // press: the message went out, so the windows themselves are watched below before the script fallback is tried.
+        AXUIElementSetMessagingTimeout(item, 1)
+        let pressed = AXUIElementPerformAction(item, kAXPressAction as CFString)
+        guard pressed == .success || pressed == .cannotComplete else { return false }
+        let waitUntil = CACurrentMediaTime() + 4
+        while CACurrentMediaTime() < waitUntil {
             let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
             if !list.contains(where: { ($0[kCGWindowLayer as String] as? Int) == 0 && ($0[kCGWindowOwnerPID as String] as? pid_t) == pid }) { return true }
             usleep(20_000)
