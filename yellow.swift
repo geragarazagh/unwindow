@@ -49,7 +49,10 @@ import Carbon.HIToolbox
     // Starts the tap when it is wanted and allowed; quietly does nothing otherwise (a click then minimises as usual).
     func start() {
         YellowTap.wanted.store(Self.flags(mods))
-        YellowTap.onClick = { [weak self] in DispatchQueue.main.async { MainActor.assumeIsolated { self?.action?() } } }
+        // Set once, before the tap's thread exists: the tap thread reads it, and a later write would race that read.
+        if YellowTap.onClick == nil {
+            YellowTap.onClick = { [weak self] in DispatchQueue.main.async { MainActor.assumeIsolated { self?.action?() } } }
+        }
         if mods != 0 && !running && AXIsProcessTrusted() { YellowTap.start() }
         changed?()
     }

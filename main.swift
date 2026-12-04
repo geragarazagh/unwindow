@@ -97,7 +97,12 @@ enum FullScreen {
     static func leave(pid: pid_t, windows: [UInt32]) -> Int {
         guard let makeEl, let getWid else { return 0 }
         var left = Set(windows)
+        // An app that does not answer Accessibility would make each of up to 32,767 lookups wait for macOS's default
+        // limit, and the press (`busy`) with it: every lookup is limited to 0.25 s and the whole scan to 3 s (a normal
+        // scan takes 0.6 s at worst). Found by the security pass before 0.1 (2026-12-04).
+        let deadline = CACurrentMediaTime() + 3
         for eid in UInt64(0)..<0x7fff where !left.isEmpty {
+            if CACurrentMediaTime() > deadline { break }
             var d = Data(count: 20)
             d.withUnsafeMutableBytes { p in
                 p.storeBytes(of: Int32(pid), toByteOffset: 0, as: Int32.self)
@@ -106,6 +111,7 @@ enum FullScreen {
                 p.storeBytes(of: eid, toByteOffset: 12, as: UInt64.self)
             }
             guard let el = makeEl(d as CFData)?.takeRetainedValue() else { continue }
+            AXUIElementSetMessagingTimeout(el, 0.25)
             var role: CFTypeRef?
             guard AXUIElementCopyAttributeValue(el, kAXRoleAttribute as CFString, &role) == .success,
                   (role as? String) == "AXWindow" else { continue }
@@ -292,6 +298,7 @@ enum FullScreen {
                 end repeat
             end tell
             """]
+        p.standardInput = FileHandle.nullDevice   // never the terminal of a `unwindow-cli clear`
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
         p.terminationHandler = { _ in DispatchQueue.main.async { MainActor.assumeIsolated { finderRunning = false; then() } } }

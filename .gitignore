@@ -6,3 +6,4 @@ vendor/Sparkle.framework
 appcast.xml
 test/probe
 test/ytest
+__pycache__/
