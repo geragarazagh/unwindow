@@ -1,4 +1,4 @@
-# AGENTS.md — Winmin
+# AGENTS.md — Unwindow
 
 One shortcut (⌃⌥Esc by default), or a ⌃⇧-click on any window's yellow minimise button, hides every app on every Space,
 takes full-screen windows out of full screen and leaves only the desktop; apps come back by a Dock click or ⌘Tab. Plain Swift + AppKit + Carbon `RegisterEventHotKey`. No Xcode
@@ -12,7 +12,7 @@ project; `./build` compiles directly with `swiftc`.
 - `yellow.swift` — the yellow-button click: an active `CGEventTap` on the mouse on its own thread, Accessibility
   hit-testing for `AXMinimizeButton`, the click swallowed; the modifiers (default ⌃⇧, «Off» possible) in UserDefaults
   `clickMods`.
-- `cli.swift` — `winmin-cli` (`clear`, `status`, `--version`, `--help`) with the `answersForItself()` guard.
+- `cli.swift` — `unwindow-cli` (`clear`, `status`, `--version`, `--help`) with the `answersForItself()` guard.
 - `window.swift` — the fixed 340 × 306 pt settings window shared with #HEX and OCR: shortcut recorder, Open at Login;
   here with one extra row (Minimize Button) right under the shortcut (`extraNearShortcut`).
 - `updates.swift` — Sparkle 2.10.1 updater.
@@ -22,7 +22,7 @@ project; `./build` compiles directly with `swiftc`.
 
 ## Build
 
-- `./build` — builds ad-hoc signed `Winmin.app` in this folder (`-target arm64-apple-macos13.0`). Works with Xcode Command
+- `./build` — builds ad-hoc signed `Unwindow.app` in this folder (`-target arm64-apple-macos13.0`). Works with Xcode Command
   Line Tools alone (`iconutil` fallback). Full Xcode is used for `Assets.car` (required when `SIGN_ID` is set).
 
 ## Invariants

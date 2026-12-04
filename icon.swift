@@ -1,4 +1,4 @@
-// Winmin's icon: Esc, the key that clears the screen, drawn as macOS's own Escape sign ⎋ (U+238B): a ring open in its
+// Unwindow's icon: Esc, the key that clears the screen, drawn as macOS's own Escape sign ⎋ (U+238B): a ring open in its
 // upper left quarter, and an arrow leaving through the gap. Every window leaves the screen the same way.
 // Proportions measured from the ⎋ of San Francisco (.SFNS-Regular, CoreText outline at 1000 units, 2026-12-03): ring
 // centre radius 356, gap from 90° to 180° (round ends), arrow shaft from the centre along 135°, its corner 480 from the

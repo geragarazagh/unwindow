@@ -1,4 +1,4 @@
-// Test helper for Winmin, run inside a test machine over ssh (never on a person's screen).
+// Test helper for Unwindow, run inside a test machine over ssh (never on a person's screen).
 //   probe count              normal windows on screen (layer 0, regular apps) and full-screen windows (all Spaces)
 //   probe unhide             unhides every regular app
 //   probe press [KEY MODS]   posts the shortcut (default ⌃⌥Esc) as a keyboard sends it
@@ -10,7 +10,7 @@ import AppKit
 import Carbon.HIToolbox
 
 func regular() -> Set<pid_t> {
-    Set(NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && $0.bundleIdentifier != "com.geragaraza.winmin" }.map { $0.processIdentifier })
+    Set(NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && $0.bundleIdentifier != "com.geragaraza.unwindow" }.map { $0.processIdentifier })
 }
 func windows() -> [(String, Int)] {
     let reg = regular()

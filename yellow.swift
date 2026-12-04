@@ -107,7 +107,7 @@ enum YellowTap {
 
     static func start() {
         let t = TapThread()
-        t.name = "Winmin yellow button"
+        t.name = "Unwindow yellow button"
         t.qualityOfService = .userInteractive
         thread = t
         t.start()

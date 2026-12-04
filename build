@@ -1,11 +1,11 @@
 #!/bin/zsh
-# Builds Winmin.app in this folder. Works with Xcode Command Line Tools alone for ad-hoc local builds;
+# Builds Unwindow.app in this folder. Works with Xcode Command Line Tools alone for ad-hoc local builds;
 # full Xcode in /Applications is used for Icon Composer / Assets.car (required for Developer ID signed releases).
 # Same recipe as #HEX, OCR, STT, HoldQ: Sparkle for updates, Icon Composer for the icon. The app runs from this folder.
 set -e
 cd "${0:A:h}"
 # It changes per release, not per build.
-version=0.1 min=13.0 id=com.geragaraza.winmin name=Winmin
+version=0.1 min=13.0 id=com.geragaraza.unwindow name=Unwindow
 app=$name.app
 xc=${XCODE_CONTENTS:-/Applications/Xcode.app/Contents}
 has_xcode=0; [ -d "$xc/Developer" ] && [ -x "$xc/Applications/Icon Composer.app/Contents/Executables/ictool" ] && has_xcode=1
@@ -78,7 +78,7 @@ else
   iconutil -c icns $tmp/AppIcon.iconset -o "$app/Contents/Resources/AppIcon.icns"
 fi
 cp LICENSE THIRD-PARTY-LICENSES.md "$app/Contents/Resources/"   # Sparkle's MIT license travels with it
-[ -f skills/winmin/SKILL.md ] && cp skills/winmin/SKILL.md "$app/Contents/Resources/SKILL.md"
+[ -f skills/unwindow/SKILL.md ] && cp skills/unwindow/SKILL.md "$app/Contents/Resources/SKILL.md"
 
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -96,10 +96,10 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleShortVersionString</key><string>$version</string>
 <key>CFBundleVersion</key><string>$version</string>
 <key>LSUIElement</key><true/>
-<key>NSAppleEventsUsageDescription</key><string>Winmin minimizes Finder’s windows, the one app macOS does not let it hide.</string>
+<key>NSAppleEventsUsageDescription</key><string>Unwindow minimizes Finder’s windows, the one app macOS does not let it hide.</string>
 <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
 <key>LSMinimumSystemVersion</key><string>$min</string>
-<key>SUFeedURL</key><string>https://github.com/geragarazagh/winmin/releases/latest/download/appcast.xml</string>
+<key>SUFeedURL</key><string>https://github.com/geragarazagh/unwindow/releases/latest/download/appcast.xml</string>
 <key>SUPublicEDKey</key><string>URlTczL/bZGecdDnRO3qHJgOYtOCe5FOPhKetm3FNqY=</string>
 <key>SURequireSignedFeed</key><true/>
 <key>SUVerifyUpdateBeforeExtraction</key><true/>

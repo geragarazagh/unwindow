@@ -1,18 +1,18 @@
-// Command line interface for Winmin: clear the screen once, or inspect the app's state.
-// Run as winmin-cli (symlink to Winmin.app/Contents/MacOS/Winmin) or as Winmin with subcommands:
+// Command line interface for Unwindow: clear the screen once, or inspect the app's state.
+// Run as unwindow-cli (symlink to Unwindow.app/Contents/MacOS/Unwindow) or as Unwindow with subcommands:
 //
-//   winmin-cli clear [--json]    hides every app now, as one press of the shortcut does, and prints what it did
-//   winmin-cli status [--json]   prints version, running state, the shortcut, the yellow-button modifiers, Open at Login
-//   winmin-cli --version | --help
+//   unwindow-cli clear [--json]    hides every app now, as one press of the shortcut does, and prints what it did
+//   unwindow-cli status [--json]   prints version, running state, the shortcut, the yellow-button modifiers, Open at Login
+//   unwindow-cli --version | --help
 //
 // `clear` runs in the command's own process, so the Accessibility it needs for full-screen windows is the terminal's
-// (or whatever app runs the command), not Winmin's; without it everything else is still hidden.
+// (or whatever app runs the command), not Unwindow's; without it everything else is still hidden.
 
 import AppKit
 import Carbon.HIToolbox
 import ServiceManagement
 
-private let winminCliName = "winmin-cli"
+private let unwindowCliName = "unwindow-cli"
 
 private let wmAppBundle: Bundle = {
     // executableURL, not argv[0]: run by name from PATH (the Homebrew symlink) argv[0] is the bare name, and the bundle
@@ -54,7 +54,7 @@ private func wmRunning() -> Bool {
 // a symlink too).
 private func wmShortcut() -> String {
     // Run from inside the bundle the app's own defaults are .standard; a suite named after one's own id is refused.
-    let id = wmAppBundle.bundleIdentifier ?? "com.geragaraza.winmin"
+    let id = wmAppBundle.bundleIdentifier ?? "com.geragaraza.unwindow"
     let d = id == Bundle.main.bundleIdentifier ? .standard : UserDefaults(suiteName: id) ?? .standard
     let set = d.object(forKey: "key") != nil
     let key = set ? d.integer(forKey: "key") : kVK_Escape
@@ -64,22 +64,22 @@ private func wmShortcut() -> String {
 
 // The yellow-button modifiers as the window's menu shows them («⌃⇧», or «off»).
 private func wmClickMods() -> String {
-    let id = wmAppBundle.bundleIdentifier ?? "com.geragaraza.winmin"
+    let id = wmAppBundle.bundleIdentifier ?? "com.geragaraza.unwindow"
     let d = id == Bundle.main.bundleIdentifier ? .standard : UserDefaults(suiteName: id) ?? .standard
     let m = d.object(forKey: "clickMods") == nil ? controlKey | shiftKey : d.integer(forKey: "clickMods")
     if m == 0 { return "off" }
     return (m & controlKey != 0 ? "⌃" : "") + (m & optionKey != 0 ? "⌥" : "") + (m & shiftKey != 0 ? "⇧" : "") + (m & cmdKey != 0 ? "⌘" : "")
 }
 
-@MainActor func runWinminCLI(_ rawArgs: [String]) -> Bool {
-    let exe = wmAppBundle.object(forInfoDictionaryKey: "CFBundleExecutable") as? String ?? "Winmin"
+@MainActor func runUnwindowCLI(_ rawArgs: [String]) -> Bool {
+    let exe = wmAppBundle.object(forInfoDictionaryKey: "CFBundleExecutable") as? String ?? "Unwindow"
     let named = URL(fileURLWithPath: rawArgs[0]).lastPathComponent != exe
     let rest = Array(rawArgs.dropFirst())
     let usage = """
-    Usage: \(winminCliName) clear [--json]     hides every app now, as the shortcut does, and prints what it did
-           \(winminCliName) status [--json]    prints version, running state, shortcut, yellow-button
+    Usage: \(unwindowCliName) clear [--json]     hides every app now, as the shortcut does, and prints what it did
+           \(unwindowCliName) status [--json]    prints version, running state, shortcut, yellow-button
                                          modifiers and Open at Login
-           \(winminCliName) --version | --help
+           \(unwindowCliName) --version | --help
     """
     let guiFlags: Set<String> = ["--login", "--background"]
     guard let cmd = rest.first else {
@@ -91,7 +91,7 @@ private func wmClickMods() -> String {
         print(usage); exit(0)
     case "--version", "-V":
         let v = wmAppBundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
-        print("Winmin \(v)"); exit(0)
+        print("Unwindow \(v)"); exit(0)
     case "clear", "status":
         break
     default:
@@ -99,7 +99,7 @@ private func wmClickMods() -> String {
         return false
     }
     if wmAnswersForItself() {
-        wmFail("\(winminCliName) runs from a terminal or script, not launched as an app or launchd job.")
+        wmFail("\(unwindowCliName) runs from a terminal or script, not launched as an app or launchd job.")
     }
     let tail = Array(rest.dropFirst())
     let json = tail == ["--json"]
@@ -109,7 +109,7 @@ private func wmClickMods() -> String {
         let version = wmAppBundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
         let running = wmRunning()
         let shortcut = wmShortcut()
-        let login = SMAppService.agent(plistName: "\(wmAppBundle.bundleIdentifier ?? "com.geragaraza.winmin").login.plist").status == .enabled
+        let login = SMAppService.agent(plistName: "\(wmAppBundle.bundleIdentifier ?? "com.geragaraza.unwindow").login.plist").status == .enabled
         let click = wmClickMods()
         if json { wmJSON(["version": version, "running": running, "shortcut": shortcut, "yellowButton": click, "openAtLogin": login]) }
         print("version: \(version)")

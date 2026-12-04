@@ -1,4 +1,4 @@
-// Test helper for Winmin's yellow-button click and Finder routes, run inside a test machine over ssh (never on a
+// Test helper for Unwindow's yellow-button click and Finder routes, run inside a test machine over ssh (never on a
 // person's screen). Coordinates are global, points, origin top left (as CGEvent and Accessibility use them).
 //   ytest btn APP                 centre of the minimise button of APP's focused (else first) window: "x y"
 //   ytest click X Y MODS [bg]     one left click there holding MODS (none, ctrl, opt, cmd, shift, or a,b pairs)
@@ -117,7 +117,7 @@ case "restore":   // every regular app unhidden, every minimised window back
         }
     }
     usleep(1_200_000)
-case "hideall":   // Finder hidden first (while others still show), then every other regular app, as Winmin would
+case "hideall":   // Finder hidden first (while others still show), then every other regular app, as Unwindow would
     let t0 = Date()
     app("Finder")?.hide()
     for ap in NSWorkspace.shared.runningApplications where ap.activationPolicy == .regular && ap.localizedName != "Finder" { ap.hide() }

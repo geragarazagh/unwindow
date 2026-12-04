@@ -1,4 +1,4 @@
-// Winmin: one shortcut (⌃⌥Esc by default) and every window is gone, on every Space, full screen included; only the
+// Unwindow: one shortcut (⌃⌥Esc by default) and every window is gone, on every Space, full screen included; only the
 // desktop is left. Nothing comes back by the shortcut: apps return the usual way, by a click in the Dock or ⌘Tab.
 //
 // Why it is built this way (macOS 27.2, measured on a Mac with about 30 apps, 27 windows and 2 desktops):
@@ -12,7 +12,7 @@
 //   the main thread: 10 windows in 0.8-1.5 s, where one minimize per window (AppleScript or Accessibility alike) takes
 //   0.6 s a window because the Dock animates them one by one (10 windows: 6-7 s; measured 2026-12-04 on 27, see
 //   NOTES.md). Without Accessibility, AppleScript in a child osascript minimizes them one by one (one Automation
-//   prompt, «Winmin wants to control Finder»); Finder drops a minimize sent while another is animating, hence its loop.
+//   prompt, «Unwindow wants to control Finder»); Finder drops a minimize sent while another is animating, hence its loop.
 // - A full-screen window keeps its own Space when its app is hidden. Those windows are first taken out of full screen,
 //   which needs Accessibility, and two calls Apple does not document (see FullScreen below). Without Accessibility
 //   everything else is still hidden and full-screen windows stay where they are.
@@ -190,7 +190,7 @@ enum FullScreen {
     // no Automation prompt), else a child osascript; never on the main thread. An Apple event to Finder waits for the
     // Automation prompt (or for ever, where nobody can answer it), and in-process NSAppleScript held the main thread 120 s
     // in the monkey matrix (2026-12-03) and leaked an AEDesc. The child is stopped after 20 s; a missing or denied grant
-    // just leaves Finder's windows, everything else is already hidden. The prompt still names Winmin: macOS asks on
+    // just leaves Finder's windows, everything else is already hidden. The prompt still names Unwindow: macOS asks on
     // behalf of the responsible app. Returns whether Finder had windows; `then` runs on the main thread.
     static var finderRunning = false
 
@@ -280,7 +280,7 @@ enum FullScreen {
     var window: AppWindow?
     let clickPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     // The modifier pairs offered for the yellow button, ⌃⇧ first (the default; yellow.swift says why). The ones with ⌥
-    // are offered last: ⌥-click already minimises all of an app's windows, and Winmin would take that click over.
+    // are offered last: ⌥-click already minimises all of an app's windows, and Unwindow would take that click over.
     let clickChoices: [(String, Int)] = [("⌃⇧", controlKey | shiftKey), ("⌃⌘", controlKey | cmdKey), ("⇧⌘", shiftKey | cmdKey),
                                          ("⌃⇧⌘", controlKey | shiftKey | cmdKey), ("⌃", controlKey), ("⇧", shiftKey), ("⌘", cmdKey),
                                          ("⌃⌥", controlKey | optionKey), ("⌥⇧", optionKey | shiftKey), ("⌥⌘", optionKey | cmdKey)]
@@ -329,7 +329,7 @@ enum FullScreen {
     func applicationDidFinishLaunching(_ n: Notification) {
         let y = YellowButton.shared
         y.action = { [weak self] in self?.press() }
-        window = AppWindow(name: "Winmin", github: "https://github.com/geragarazagh/winmin",
+        window = AppWindow(name: "Unwindow", github: "https://github.com/geragarazagh/unwindow",
                            defaultShortcut: Shortcut(key: kVK_Escape, mods: controlKey | optionKey),
                            extra: clickRow(), extraNearShortcut: true,
                            hint: { YellowButton.shared.mods != 0 && !YellowButton.shared.running ? L("The yellow button needs Accessibility") : "" }) { [weak self] in
@@ -352,7 +352,7 @@ enum FullScreen {
 startInBackgroundIfAtLogin()
 
 let args = CommandLine.arguments
-_ = MainActor.assumeIsolated { runWinminCLI(args) }
+_ = MainActor.assumeIsolated { runUnwindowCLI(args) }
 
 MainActor.assumeIsolated {
     let app = NSApplication.shared
