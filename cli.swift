@@ -2,7 +2,7 @@
 // Run as winmin-cli (symlink to Winmin.app/Contents/MacOS/Winmin) or as Winmin with subcommands:
 //
 //   winmin-cli clear [--json]    hides every app now, as one press of the shortcut does, and prints what it did
-//   winmin-cli status [--json]   prints version, running state, the shortcut and Open at Login
+//   winmin-cli status [--json]   prints version, running state, the shortcut, the yellow-button modifiers, Open at Login
 //   winmin-cli --version | --help
 //
 // `clear` runs in the command's own process, so the Accessibility it needs for full-screen windows is the terminal's
@@ -62,13 +62,23 @@ private func wmShortcut() -> String {
     return shortcutTitle(Shortcut(key: key, mods: mods))
 }
 
+// The yellow-button modifiers as the window's menu shows them («⌃⇧», or «off»).
+private func wmClickMods() -> String {
+    let id = wmAppBundle.bundleIdentifier ?? "com.geragaraza.winmin"
+    let d = id == Bundle.main.bundleIdentifier ? .standard : UserDefaults(suiteName: id) ?? .standard
+    let m = d.object(forKey: "clickMods") == nil ? controlKey | shiftKey : d.integer(forKey: "clickMods")
+    if m == 0 { return "off" }
+    return (m & controlKey != 0 ? "⌃" : "") + (m & optionKey != 0 ? "⌥" : "") + (m & shiftKey != 0 ? "⇧" : "") + (m & cmdKey != 0 ? "⌘" : "")
+}
+
 @MainActor func runWinminCLI(_ rawArgs: [String]) -> Bool {
     let exe = wmAppBundle.object(forInfoDictionaryKey: "CFBundleExecutable") as? String ?? "Winmin"
     let named = URL(fileURLWithPath: rawArgs[0]).lastPathComponent != exe
     let rest = Array(rawArgs.dropFirst())
     let usage = """
     Usage: \(winminCliName) clear [--json]     hides every app now, as the shortcut does, and prints what it did
-           \(winminCliName) status [--json]    prints version, running state, shortcut and Open at Login
+           \(winminCliName) status [--json]    prints version, running state, shortcut, yellow-button
+                                         modifiers and Open at Login
            \(winminCliName) --version | --help
     """
     let guiFlags: Set<String> = ["--login", "--background"]
@@ -100,10 +110,12 @@ private func wmShortcut() -> String {
         let running = wmRunning()
         let shortcut = wmShortcut()
         let login = SMAppService.agent(plistName: "\(wmAppBundle.bundleIdentifier ?? "com.geragaraza.winmin").login.plist").status == .enabled
-        if json { wmJSON(["version": version, "running": running, "shortcut": shortcut, "openAtLogin": login]) }
+        let click = wmClickMods()
+        if json { wmJSON(["version": version, "running": running, "shortcut": shortcut, "yellowButton": click, "openAtLogin": login]) }
         print("version: \(version)")
         print("running: \(running ? "yes" : "no")")
         print("shortcut: \(shortcut)")
+        print("yellowButton: \(click)")
         print("openAtLogin: \(login ? "yes" : "no")")
         exit(0)
     }

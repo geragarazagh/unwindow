@@ -3,6 +3,8 @@
 //   probe unhide             unhides every regular app
 //   probe press [KEY MODS]   posts the shortcut (default ⌃⌥Esc) as a keyboard sends it
 //   probe watch [TIMEOUT]    posts the shortcut, then polls every 10 ms until nothing is left; prints the time
+//   probe cwatch APP [MODS]  as watch, but the press is a click on APP's yellow button holding MODS (Carbon bits,
+//                            default ⌃⇧) instead of the shortcut
 //   probe fs NAME            puts the first window of the app named NAME into full screen (Accessibility of the caller)
 import AppKit
 import Carbon.HIToolbox
@@ -46,6 +48,41 @@ func post(_ key: Int, _ mods: Int) {
     for (k, f) in modKeys.reversed() { flags.remove(f); let e = CGEvent(keyboardEventSource: src, virtualKey: k, keyDown: false)!; e.flags = flags; e.post(tap: .cghidEventTap); usleep(20_000) }
     usleep(100_000)   // the poster must not exit before the events are delivered (bare's testing trap)
 }
+// The centre of the minimise button of APP's focused (else first) window.
+func minimizeButton(_ name: String) -> CGPoint? {
+    guard let app = NSWorkspace.shared.runningApplications.first(where: { $0.localizedName == name }) else { return nil }
+    let el = AXUIElementCreateApplication(app.processIdentifier)
+    var v: CFTypeRef?
+    var w: AXUIElement?
+    if AXUIElementCopyAttributeValue(el, kAXFocusedWindowAttribute as CFString, &v) == .success { w = (v as! AXUIElement) }
+    if w == nil, AXUIElementCopyAttributeValue(el, kAXWindowsAttribute as CFString, &v) == .success { w = (v as? [AXUIElement])?.first }
+    guard let w, AXUIElementCopyAttributeValue(w, kAXMinimizeButtonAttribute as CFString, &v) == .success else { return nil }
+    let b = v as! AXUIElement
+    var pos = CGPoint.zero, size = CGSize.zero
+    if AXUIElementCopyAttributeValue(b, kAXPositionAttribute as CFString, &v) == .success { AXValueGetValue(v as! AXValue, .cgPoint, &pos) }
+    if AXUIElementCopyAttributeValue(b, kAXSizeAttribute as CFString, &v) == .success { AXValueGetValue(v as! AXValue, .cgSize, &size) }
+    return CGPoint(x: pos.x + size.width / 2, y: pos.y + size.height / 2)
+}
+// A click as a hand makes it: the modifier keys down, the pointer there, down, up, the keys up.
+func click(_ p: CGPoint, _ mods: Int) {
+    let src = CGEventSource(stateID: .hidSystemState)
+    var flags: CGEventFlags = []
+    var keys: [(CGKeyCode, CGEventFlags)] = []
+    if mods & controlKey != 0 { keys.append((CGKeyCode(kVK_Control), .maskControl)) }
+    if mods & optionKey != 0 { keys.append((CGKeyCode(kVK_Option), .maskAlternate)) }
+    if mods & cmdKey != 0 { keys.append((CGKeyCode(kVK_Command), .maskCommand)) }
+    if mods & shiftKey != 0 { keys.append((CGKeyCode(kVK_Shift), .maskShift)) }
+    for (k, f) in keys { flags.insert(f); let e = CGEvent(keyboardEventSource: src, virtualKey: k, keyDown: true)!; e.flags = flags; e.post(tap: .cghidEventTap); usleep(20_000) }
+    let mv = CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left)!; mv.flags = flags; mv.post(tap: .cghidEventTap)
+    usleep(120_000)
+    let d = CGEvent(mouseEventSource: src, mouseType: .leftMouseDown, mouseCursorPosition: p, mouseButton: .left)!; d.flags = flags; d.post(tap: .cghidEventTap)
+    downAt = Date()
+    usleep(80_000)
+    let u = CGEvent(mouseEventSource: src, mouseType: .leftMouseUp, mouseCursorPosition: p, mouseButton: .left)!; u.flags = flags; u.post(tap: .cghidEventTap)
+    usleep(20_000)
+    for (k, f) in keys.reversed() { flags.remove(f); let e = CGEvent(keyboardEventSource: src, virtualKey: k, keyDown: false)!; e.flags = flags; e.post(tap: .cghidEventTap); usleep(20_000) }
+    usleep(100_000)
+}
 let a = CommandLine.arguments
 switch a.count > 1 ? a[1] : "count" {
 case "count":
@@ -57,10 +94,15 @@ case "unhide":
     usleep(300_000)
 case "press":
     post(a.count > 3 ? Int(a[2])! : kVK_Escape, a.count > 3 ? Int(a[3])! : controlKey | optionKey)
-case "watch":
-    let limit = a.count > 2 ? Double(a[2])! : 6
+case "watch", "cwatch":
+    let limit = a[1] == "watch" && a.count > 2 ? Double(a[2])! : 8
+    var poster = Thread { post(kVK_Escape, controlKey | optionKey) }
+    if a[1] == "cwatch" {
+        guard a.count > 2, let p = minimizeButton(a[2]) else { print("no button"); exit(1) }
+        let mods = a.count > 3 ? Int(a[3])! : controlKey | shiftKey
+        poster = Thread { click(p, mods) }
+    }
     let t0 = Date()
-    let poster = Thread { post(kVK_Escape, controlKey | optionKey) }
     poster.start()
     while downAt == nil && Date().timeIntervalSince(t0) < 2 { usleep(1_000) }
     let start = downAt ?? t0

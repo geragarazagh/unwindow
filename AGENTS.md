@@ -1,19 +1,24 @@
 # AGENTS.md — Winmin
 
-One shortcut (⌃⌥Esc by default) hides every app on every Space, takes full-screen windows out of full screen and leaves
-only the desktop; apps come back by a Dock click or ⌘Tab. Plain Swift + AppKit + Carbon `RegisterEventHotKey`. No Xcode
+One shortcut (⌃⌥Esc by default), or a ⌃⇧-click on any window's yellow minimise button, hides every app on every Space,
+takes full-screen windows out of full screen and leaves only the desktop; apps come back by a Dock click or ⌘Tab. Plain Swift + AppKit + Carbon `RegisterEventHotKey`. No Xcode
 project; `./build` compiles directly with `swiftc`.
 
 ## Architecture
 
 - `main.swift` — `Clear.run` (one press), `FullScreen` (the two undocumented calls, looked up with `dlsym`), Finder's
-  windows minimized by AppleScript, the `App` delegate.
+  windows minimized (its Minimize All through Accessibility, else AppleScript), the `App` delegate with the Minimize
+  Button row.
+- `yellow.swift` — the yellow-button click: an active `CGEventTap` on the mouse on its own thread, Accessibility
+  hit-testing for `AXMinimizeButton`, the click swallowed; the modifiers (default ⌃⇧, «Off» possible) in UserDefaults
+  `clickMods`.
 - `cli.swift` — `winmin-cli` (`clear`, `status`, `--version`, `--help`) with the `answersForItself()` guard.
-- `window.swift` — the fixed 340 × 306 pt settings window shared with #HEX and OCR: shortcut recorder, Open at Login.
+- `window.swift` — the fixed 340 × 306 pt settings window shared with #HEX and OCR: shortcut recorder, Open at Login;
+  here with one extra row (Minimize Button) right under the shortcut (`extraNearShortcut`).
 - `updates.swift` — Sparkle 2.10.1 updater.
 - `icon.swift` — draws the icon picture (light and dark) for Icon Composer.
-- `test/probe.swift`, `test/stage.sh` — run inside a test machine only: stage windows and full-screen apps, post the
-  shortcut, count what is left.
+- `test/probe.swift`, `test/stage.sh`, `test/ytest.swift` — run inside a test machine only: stage windows and full-screen
+  apps, post the shortcut or a modifier-click on a yellow button, count what is left, time Finder's routes.
 
 ## Build
 
@@ -22,10 +27,12 @@ project; `./build` compiles directly with `swiftc`.
 
 ## Invariants
 
-- **Permissions**: the shortcut needs none (Carbon hot key, not an event tap). Accessibility is used only to take
-  full-screen windows out of full screen; without it everything else is still hidden. Automation (Finder) only to
-  minimize Finder's windows, because Finder refuses `hide()` as the last app; the hardened runtime needs the
-  `com.apple.security.automation.apple-events` entitlement for it (`./build` adds it).
+- **Permissions**: the shortcut needs none (Carbon hot key, not an event tap). Accessibility (asked on demand: when the
+  Minimize Button modifiers are picked, at the first press, at the first full-screen window) runs the yellow-button tap,
+  takes full-screen windows out of full screen and presses Finder's Minimize All; without it everything else is still
+  hidden and a yellow-button click minimizes as usual. No Input Monitoring. Automation (Finder) only as the fallback for
+  Finder's windows without Accessibility (Finder can't be hidden: it comes forward and shows its windows again); the
+  hardened runtime needs the `com.apple.security.automation.apple-events` entitlement for it (`./build` adds it).
 - **Undocumented calls**: `CGSCopyManagedDisplaySpaces`, `_AXUIElementCreateWithRemoteToken`, `_AXUIElementGetWindow`
   live only in `FullScreen`; a missing symbol turns the full-screen step off, nothing else.
 - **Nothing comes back by the shortcut**: one press hides; apps return the usual macOS ways.

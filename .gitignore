@@ -5,3 +5,4 @@ vendor/Sparkle.framework
 .release
 appcast.xml
 test/probe
+test/ytest

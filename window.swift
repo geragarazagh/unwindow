@@ -124,7 +124,9 @@ final class AppIconView: NSImageView {
     var cancelKey: Shortcut? // a second recorded key, for an app that has something to cancel
     var recordingCancel = false
     var tapOwnsKeys = false  // an app with its own event tap hears macOS's keys too, so they are allowed
-    let extra: NSView?       // an app's own row, between Open at Login and the links
+    let extra: NSView?       // an app's own row, between Open at Login and the links (or under the shortcut)
+    let extraNearShortcut: Bool   // the row sits right under the shortcut, above Open at Login
+    let hint: (() -> String)?     // what the status line says when nothing else is to be said
     var recording = false
     let panel: NSPanel
     let keyButton = NSButton(title: "", target: nil, action: nil)
@@ -135,8 +137,10 @@ final class AppIconView: NSImageView {
     // 2026-11-27). The window lives as long as the app, so it is never removed.
     private var keyMonitor: Any?
 
-    init(name: String, github: String, defaultShortcut: Shortcut, defaultCancel: Shortcut? = nil, extra: NSView? = nil, release: (() -> Void)? = nil, action: @escaping () -> Void) {
+    init(name: String, github: String, defaultShortcut: Shortcut, defaultCancel: Shortcut? = nil, extra: NSView? = nil, extraNearShortcut: Bool = false, hint: (() -> String)? = nil, release: (() -> Void)? = nil, action: @escaping () -> Void) {
         self.extra = extra
+        self.extraNearShortcut = extraNearShortcut
+        self.hint = hint
         self.name = name
         self.github = github
         let id = Bundle.main.bundleIdentifier ?? ""
@@ -186,8 +190,9 @@ final class AppIconView: NSImageView {
         let v = panel.contentView!
         let W: CGFloat = 340, M: CGFloat = 20
         let up = extra?.frame.height ?? 0   // everything above the links moves up by the extra row
+        let loginUp = extraNearShortcut ? 0 : up   // except Open at Login when the row sits above it
         let top = up + (cancelKey == nil ? 0 : 34)   // and everything above the shortcuts by the second one
-        if let extra { extra.frame.origin = NSPoint(x: 0, y: 50); v.addSubview(extra) }
+        if let extra { extra.frame.origin = NSPoint(x: 0, y: extraNearShortcut ? 84 : 50); v.addSubview(extra) }
 
         func text(_ s: String, _ font: NSFont, _ color: NSColor, _ frame: NSRect, _ align: NSTextAlignment) -> NSTextField {
             let l = NSTextField(labelWithString: s)
@@ -229,10 +234,10 @@ final class AppIconView: NSImageView {
         status.frame = NSRect(x: M, y: 88 + up, width: W - 2 * M, height: 14)
         v.addSubview(status)
 
-        _ = text(L("Open at Login"), .systemFont(ofSize: 13), .labelColor, NSRect(x: M, y: 59 + up, width: 236, height: 18), .left)
+        _ = text(L("Open at Login"), .systemFont(ofSize: 13), .labelColor, NSRect(x: M, y: 59 + loginUp, width: 236, height: 18), .left)
         loginSwitch.controlSize = .small
         loginSwitch.sizeToFit()
-        loginSwitch.frame.origin = NSPoint(x: W - M - loginSwitch.frame.width + 5, y: 58 + up)   // the switch draws 5 pt inside its frame
+        loginSwitch.frame.origin = NSPoint(x: W - M - loginSwitch.frame.width + 5, y: 58 + loginUp)   // the switch draws 5 pt inside its frame
         loginSwitch.target = self; loginSwitch.action = #selector(loginChanged)
         loginSwitch.refusesFirstResponder = true
         v.addSubview(loginSwitch)
@@ -273,7 +278,7 @@ final class AppIconView: NSImageView {
         keyButton.title = hotKey == nil && !tapOwnsKeys ? L("None") : title(shortcut)
         keyButton.state = .off
         if let cancelKey { cancelButton.title = title(cancelKey); cancelButton.state = .off }
-        status.stringValue = ""
+        status.stringValue = hint?() ?? ""
         refreshLogin()
     }
 

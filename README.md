@@ -2,7 +2,7 @@
 
 # Winmin
 
-One shortcut hides every window on every Space, full screen included, and leaves the desktop.
+One shortcut, or a ⌃⇧-click on any window’s yellow button, hides every window on every Space, full screen included, and leaves the desktop.
 
 Apple silicon, macOS 13 or later.
 

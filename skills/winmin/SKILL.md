@@ -7,7 +7,7 @@ compatibility: "macOS 13 or later (Apple Silicon) with Winmin installed (brew in
 
 # Winmin
 
-Hides every app on every Space, takes full-screen windows out of full screen, and leaves only the desktop. Apps come back by a Dock click or ⌘Tab, not by Winmin.
+Hides every app on every Space, takes full-screen windows out of full screen, and leaves only the desktop: on its shortcut (⌃⌥Esc by default) or a ⌃⇧-click on any window's yellow minimise button. Apps come back by a Dock click or ⌘Tab, not by Winmin.
 
 ## Locate the CLI
 
@@ -27,7 +27,7 @@ If none works, tell the user how to install it (`brew install geragarazagh/tap/w
    winmin-cli clear --json
    ```
    Prints what was hidden and what is left (`windowsLeft`, `fullScreenWindowsLeft`); exit 0 when nothing is left. It runs in the calling process, so full-screen windows are taken out only if the terminal (or the app running the command) has Accessibility; `accessibility: false` in the output means it had not.
-2. **Status** (version, running, shortcut, Open at Login):
+2. **Status** (version, running, shortcut, yellow-button modifiers, Open at Login):
    ```sh
    winmin-cli status --json
    ```

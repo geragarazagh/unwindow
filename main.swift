@@ -6,9 +6,13 @@
 //   every app together), has no animation, piles nothing up in the Dock, and an app comes back whole with all its
 //   windows. macOS's own Show Desktop only slides windows aside and brings them back on the next click.
 // - The shortcut is a Carbon hot key (RegisterEventHotKey): no Input Monitoring.
-// - Finder refuses hide() when it is the last app left, so its windows are minimized instead, by AppleScript in a child
-//   osascript, off the main thread (one Automation prompt, «Winmin wants to control Finder»). Finder drops a minimize
-//   sent while another window is still animating (4 windows: 2 stayed), hence the re-check loop.
+// - Finder can't be hidden: hidden, it is the app macOS brings forward once every other app is hidden, and that shows
+//   its windows again (measured on 27: 3 of 3 back at once), and a click on the desktop would show them anyway. So its
+//   windows are minimized, all at once, by Finder's own Window > Minimize All (⌥⌘M) pressed through Accessibility, off
+//   the main thread: 10 windows in 0.8-1.5 s, where one minimize per window (AppleScript or Accessibility alike) takes
+//   0.6 s a window because the Dock animates them one by one (10 windows: 6-7 s; measured 2026-12-04 on 27, see
+//   NOTES.md). Without Accessibility, AppleScript in a child osascript minimizes them one by one (one Automation
+//   prompt, «Winmin wants to control Finder»); Finder drops a minimize sent while another is animating, hence its loop.
 // - A full-screen window keeps its own Space when its app is hidden. Those windows are first taken out of full screen,
 //   which needs Accessibility, and two calls Apple does not document (see FullScreen below). Without Accessibility
 //   everything else is still hidden and full-screen windows stay where they are.
@@ -147,7 +151,7 @@ enum FullScreen {
             // Apple's own prompt, once per launch, the first time a full-screen window is met: the rest is hidden anyway.
             if prompt && !asked {
                 asked = true
-                _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary)
+                YellowButton.shared.ask()
             }
             finish(r); return
         }
@@ -182,16 +186,67 @@ enum FullScreen {
         for app in others where still.contains(app.processIdentifier) { app.hide() }
     }
 
-    // Finder's windows are minimized by a child osascript, never on the main thread: an Apple event to Finder waits
-    // for the Automation prompt (or for ever, where nobody can answer it), and in-process NSAppleScript held the main
-    // thread 120 s in the monkey matrix (2026-12-03) and leaked an AEDesc. The child is stopped after 20 s; a missing or
-    // denied grant just leaves Finder's windows, everything else is already hidden. The prompt still names Winmin:
-    // macOS asks on behalf of the responsible app. Returns whether Finder had windows; `then` runs on the main thread.
+    // Finder's windows: Minimize All through Accessibility when the app has it (one menu press for every window, fast,
+    // no Automation prompt), else a child osascript; never on the main thread. An Apple event to Finder waits for the
+    // Automation prompt (or for ever, where nobody can answer it), and in-process NSAppleScript held the main thread 120 s
+    // in the monkey matrix (2026-12-03) and leaked an AEDesc. The child is stopped after 20 s; a missing or denied grant
+    // just leaves Finder's windows, everything else is already hidden. The prompt still names Winmin: macOS asks on
+    // behalf of the responsible app. Returns whether Finder had windows; `then` runs on the main thread.
     static var finderRunning = false
+
+    // Finder's Minimize All, found by its key (⌥⌘M), not by its title, which follows the language. Pressed on a
+    // background thread; waits until Finder shows no window (at most 4 s). False when it is not there or did not work.
+    nonisolated static func minimizeAllFinder(_ pid: pid_t) -> Bool {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 2)
+        func get(_ el: AXUIElement, _ name: String) -> CFTypeRef? {
+            var v: CFTypeRef?
+            return AXUIElementCopyAttributeValue(el, name as CFString, &v) == .success ? v : nil
+        }
+        guard let raw = get(app, kAXMenuBarAttribute), CFGetTypeID(raw) == AXUIElementGetTypeID() else { return false }
+        let bar = unsafeDowncast(raw, to: AXUIElement.self)
+        var item: AXUIElement?
+        search: for top in (get(bar, kAXChildrenAttribute) as? [AXUIElement]) ?? [] {
+            for menu in (get(top, kAXChildrenAttribute) as? [AXUIElement]) ?? [] {
+                for it in (get(menu, kAXChildrenAttribute) as? [AXUIElement]) ?? [] {
+                    // AXMenuItemCmdModifiers: 0 = ⌘ alone, bit 1 (2) = ⌥ as well.
+                    if (get(it, kAXMenuItemCmdCharAttribute) as? String) == "M", (get(it, kAXMenuItemCmdModifiersAttribute) as? Int) == 2,
+                       (get(it, kAXEnabledAttribute) as? Bool) == true { item = it; break search }
+                }
+            }
+        }
+        guard let item, AXUIElementPerformAction(item, kAXPressAction as CFString) == .success else { return false }
+        let t0 = Date()
+        while Date().timeIntervalSince(t0) < 4 {
+            let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+            if !list.contains(where: { ($0[kCGWindowLayer as String] as? Int) == 0 && ($0[kCGWindowOwnerPID as String] as? pid_t) == pid }) { return true }
+            usleep(20_000)
+        }
+        return false
+    }
 
     static func minimizeFinder(then: @escaping @MainActor () -> Void) -> Bool {
         let finder = NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == "com.apple.finder" }
         guard let f = finder, windowOwners().contains(f.processIdentifier), !finderRunning else { then(); return false }
+        finderRunning = true
+        let pid = f.processIdentifier
+        if AXIsProcessTrusted() {
+            DispatchQueue.global(qos: .userInitiated).async {
+                let ok = minimizeAllFinder(pid)
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        finderRunning = false
+                        if ok { then() } else { _ = minimizeFinderByScript(then: then) }
+                    }
+                }
+            }
+            return true
+        }
+        finderRunning = false
+        return minimizeFinderByScript(then: then)
+    }
+
+    static func minimizeFinderByScript(then: @escaping @MainActor () -> Void) -> Bool {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
         p.arguments = ["-e", """
@@ -223,17 +278,72 @@ enum FullScreen {
 
 @MainActor final class App: NSObject, NSApplicationDelegate {
     var window: AppWindow?
+    let clickPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    // The modifier pairs offered for the yellow button, ⌃⇧ first (the default; yellow.swift says why). The ones with ⌥
+    // are offered last: ⌥-click already minimises all of an app's windows, and Winmin would take that click over.
+    let clickChoices: [(String, Int)] = [("⌃⇧", controlKey | shiftKey), ("⌃⌘", controlKey | cmdKey), ("⇧⌘", shiftKey | cmdKey),
+                                         ("⌃⇧⌘", controlKey | shiftKey | cmdKey), ("⌃", controlKey), ("⇧", shiftKey), ("⌘", cmdKey),
+                                         ("⌃⌥", controlKey | optionKey), ("⌥⇧", optionKey | shiftKey), ("⌥⌘", optionKey | cmdKey)]
 
-    func applicationDidFinishLaunching(_ n: Notification) {
-        window = AppWindow(name: "Winmin", github: "https://github.com/geragarazagh/winmin",
-                           defaultShortcut: Shortcut(key: kVK_Escape, mods: controlKey | optionKey)) { [weak self] in
-            // The app's own window goes too: after a press only the desktop is left.
-            self?.window?.panel.orderOut(nil)
-            Clear.run(prompt: true)
+    func press() {
+        // The app's own window goes too: after a press only the desktop is left. Only when it shows: an orderOut asks the
+        // window server synchronously who is key next, and a press hammered while it was busy held the main thread up to
+        // 4 s on 27 (monkey matrix 2026-12-04).
+        if let p = window?.panel, p.isVisible { p.orderOut(nil) }
+        Clear.run(prompt: true)
+        YellowButton.shared.start()   // Accessibility given since the last look: the click works from now on
+        // The yellow button needs Accessibility: asked once, at the first press (the window says so until it is given).
+        let d = UserDefaults.standard
+        if YellowButton.shared.mods != 0 && !AXIsProcessTrusted() && !d.bool(forKey: "askedAccessibility") {
+            d.set(true, forKey: "askedAccessibility")
+            YellowButton.shared.ask()
         }
     }
 
+    // The row under the shortcut: «Minimize Button» and the modifiers that make its click clear the screen.
+    func clickRow() -> NSView {
+        let W: CGFloat = 340, M: CGFloat = 20
+        let row = NSView(frame: NSRect(x: 0, y: 0, width: W, height: 34))
+        let label = NSTextField(labelWithString: L("Minimize Button"))
+        label.font = .systemFont(ofSize: 13)
+        label.frame = NSRect(x: M, y: 8, width: 150, height: 18)
+        row.addSubview(label)
+        for (t, m) in clickChoices { clickPopup.addItem(withTitle: "\(t) + " + L("Click")); clickPopup.lastItem?.tag = m }
+        clickPopup.menu?.addItem(.separator())
+        clickPopup.addItem(withTitle: L("Off")); clickPopup.lastItem?.tag = 0
+        clickPopup.frame = NSRect(x: W - M - 160, y: 3, width: 160, height: 28)
+        clickPopup.target = self; clickPopup.action = #selector(clickChanged)
+        clickPopup.refusesFirstResponder = true
+        clickPopup.toolTip = L("Hold these keys and click any window’s yellow button to clear the screen")
+        clickPopup.selectItem(withTag: YellowButton.shared.mods)
+        row.addSubview(clickPopup)
+        return row
+    }
+
+    @objc func clickChanged() {
+        YellowButton.shared.mods = clickPopup.selectedTag()
+        if YellowButton.shared.mods != 0 && !AXIsProcessTrusted() { YellowButton.shared.ask() }
+        window?.refresh()
+    }
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        let y = YellowButton.shared
+        y.action = { [weak self] in self?.press() }
+        window = AppWindow(name: "Winmin", github: "https://github.com/geragarazagh/winmin",
+                           defaultShortcut: Shortcut(key: kVK_Escape, mods: controlKey | optionKey),
+                           extra: clickRow(), extraNearShortcut: true,
+                           hint: { YellowButton.shared.mods != 0 && !YellowButton.shared.running ? L("The yellow button needs Accessibility") : "" }) { [weak self] in
+            self?.press()
+        }
+        y.changed = { [weak self] in
+            guard let w = self?.window, !w.recording, w.status.stringValue.isEmpty || w.status.stringValue == L("The yellow button needs Accessibility") else { return }
+            w.status.stringValue = w.hint?() ?? ""
+        }
+        y.start()
+    }
+
     func applicationShouldHandleReopen(_ a: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        YellowButton.shared.start()   // Accessibility may have been given since
         window?.show()
         return false
     }

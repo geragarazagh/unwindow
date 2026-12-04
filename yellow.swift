@@ -1,0 +1,156 @@
+// The yellow button: holding the chosen modifiers (⌃⇧ by default) and clicking any window's minimise button clears the
+// screen as one press of the shortcut does, and that window is not minimised on its own.
+//
+// Why it is built this way (measured 2026-12-04 in test machines, macOS 27.2 and 13.7.4, every single modifier and
+// every pair clicked on TextEdit's yellow button, the window in front and behind):
+// - Only ⌥ has a meaning there: ⌥-click (and any pair with ⌥) minimises every window of that app. ⇧, ⌃, ⌘, ⌃⇧, ⌃⌘
+//   and ⇧⌘ minimise the one window, exactly as a plain click; a window behind is minimised without being brought
+//   forward with or without ⌘. So the default is a pair without ⌥: ⌃⇧, not ⇧⌘, because people still hold ⇧⌘ when
+//   they click after ⇧⌘4 or ⇧⌘5 (a screenshot), and not a single key, which a hand holds by accident more often.
+//   ⌃⇧⌘4 does not match: the modifiers must be exactly the chosen ones.
+// - The click is seen by an event tap on the mouse (CGEventTap, public), and what is under the pointer is asked of
+//   Accessibility (AXUIElementCopyElementAtPosition, public): the button's subrole is AXMinimizeButton in every app
+//   that uses the standard window buttons. The tap has to be an active one (it drops the click so the window is not
+//   minimised too), and an active tap, like the hit test, needs Accessibility; no Input Monitoring (that is for
+//   listening to the keyboard). Without Accessibility the tap can't be made and a click minimises as usual.
+// - The tap lives on a thread of its own: Accessibility is asked only when the modifiers match (a normal click costs
+//   a flag comparison), but that call waits for the app under the pointer, at most 0.25 s, and must never hold the
+//   main thread or the whole system's mouse.
+
+import AppKit
+import ApplicationServices
+import Carbon.HIToolbox
+
+@MainActor final class YellowButton {
+    static let shared = YellowButton()
+
+    // Carbon modifier bits (as the shortcut stores them); 0 = off.
+    static let defaultMods = controlKey | shiftKey
+    var mods: Int {
+        get { UserDefaults.standard.object(forKey: "clickMods") == nil ? Self.defaultMods : UserDefaults.standard.integer(forKey: "clickMods") }
+        set { UserDefaults.standard.set(newValue, forKey: "clickMods"); YellowTap.wanted.store(Self.flags(newValue)); start() }
+    }
+    var action: (() -> Void)?
+    var changed: (() -> Void)?   // the window redraws its row when the tap starts or stops
+    private var watch: Timer?
+    private var lastAsk = Date.distantPast   // a press can ask for two reasons at once (full screen, this): one prompt
+
+    var running: Bool { YellowTap.port != nil }
+
+    static func flags(_ m: Int) -> UInt64 {
+        var f: CGEventFlags = []
+        if m & controlKey != 0 { f.insert(.maskControl) }
+        if m & optionKey != 0 { f.insert(.maskAlternate) }
+        if m & shiftKey != 0 { f.insert(.maskShift) }
+        if m & cmdKey != 0 { f.insert(.maskCommand) }
+        return f.rawValue
+    }
+
+    // Starts the tap when it is wanted and allowed; quietly does nothing otherwise (a click then minimises as usual).
+    func start() {
+        YellowTap.wanted.store(Self.flags(mods))
+        YellowTap.onClick = { [weak self] in DispatchQueue.main.async { MainActor.assumeIsolated { self?.action?() } } }
+        if mods != 0 && !running && AXIsProcessTrusted() { YellowTap.start() }
+        changed?()
+    }
+
+    // Apple's own Accessibility prompt, asked on demand: when the person picks the modifiers in the window, or at the
+    // first press that could use it. After the prompt the app looks every 2 s, for 10 minutes, whether it was allowed,
+    // so the click works without a relaunch; then it stops looking (a later grant is seen at the next press).
+    func ask() {
+        guard !AXIsProcessTrusted() else { start(); return }
+        guard Date().timeIntervalSince(lastAsk) > 10 else { return }
+        lastAsk = Date()
+        _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary)
+        watch?.invalidate()
+        let until = Date().addingTimeInterval(600)
+        watch = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { t in
+            MainActor.assumeIsolated {
+                if AXIsProcessTrusted() { YellowButton.shared.start() }
+                if YellowButton.shared.running || Date() > until { t.invalidate() }
+            }
+        }
+    }
+}
+
+// The tap itself, off the main actor: its callback is a C function on the tap's own thread.
+enum YellowTap {
+    final class Flags: @unchecked Sendable {   // one word read by the tap's thread, written by the main thread
+        private var v: UInt64 = 0
+        private let lock = NSLock()
+        func store(_ x: UInt64) { lock.lock(); v = x; lock.unlock() }
+        func load() -> UInt64 { lock.lock(); defer { lock.unlock() }; return v }
+    }
+    static let wanted = Flags()
+    nonisolated(unsafe) static var port: CFMachPort?
+    nonisolated(unsafe) static var thread: Thread?   // runs for the app's life
+    nonisolated(unsafe) static var onClick: (() -> Void)?
+    nonisolated(unsafe) static var swallowing = false   // the rest of a click whose mouse-down was taken
+    static let mask: UInt64 = CGEventFlags([.maskControl, .maskAlternate, .maskShift, .maskCommand]).rawValue
+
+    // A Thread subclass, not Thread { }: the closure form hands its block to the new thread, where `leaks` no longer
+    // finds a reference to it and reports 64 bytes (monkey matrix 2026-12-04, on 13, also with the Thread kept).
+    final class TapThread: Thread {
+        let ready = DispatchSemaphore(value: 0)
+        override func main() {
+            let types: [CGEventType] = [.leftMouseDown, .leftMouseUp, .leftMouseDragged]
+            let m = types.reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
+            YellowTap.port = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
+                                               eventsOfInterest: m, callback: YellowTap.callback, userInfo: nil)
+            ready.signal()
+            guard let port = YellowTap.port else { return }
+            CFRunLoopAddSource(CFRunLoopGetCurrent(), CFMachPortCreateRunLoopSource(nil, port, 0), .commonModes)
+            CGEvent.tapEnable(tap: port, enable: true)
+            CFRunLoopRun()
+        }
+    }
+
+    static func start() {
+        let t = TapThread()
+        t.name = "Winmin yellow button"
+        t.qualityOfService = .userInteractive
+        thread = t
+        t.start()
+        t.ready.wait()
+    }
+
+    static let callback: CGEventTapCallBack = { _, type, event, _ in
+        switch type {
+        case .tapDisabledByTimeout, .tapDisabledByUserInput:
+            // macOS switches a tap off when a callback was slow; the next click must work again.
+            if let port = YellowTap.port { CGEvent.tapEnable(tap: port, enable: true) }
+            return Unmanaged.passUnretained(event)
+        case .leftMouseDown:
+            YellowTap.swallowing = false
+            let want = YellowTap.wanted.load()
+            guard want != 0, event.flags.rawValue & YellowTap.mask == want, YellowTap.isMinimizeButton(at: event.location) else {
+                return Unmanaged.passUnretained(event)
+            }
+            YellowTap.swallowing = true
+            YellowTap.onClick?()
+            return nil
+        case .leftMouseDragged, .leftMouseUp:
+            if YellowTap.swallowing {
+                if type == .leftMouseUp { YellowTap.swallowing = false }
+                return nil
+            }
+            return Unmanaged.passUnretained(event)
+        default:
+            return Unmanaged.passUnretained(event)
+        }
+    }
+
+    // What is under the pointer, asked of Accessibility with a short limit: an app that does not answer costs 0.25 s.
+    static func isMinimizeButton(at p: CGPoint) -> Bool {
+        let sys = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(sys, 0.25)
+        var el: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(sys, Float(p.x), Float(p.y), &el) == .success, let el else { return false }
+        AXUIElementSetMessagingTimeout(el, 0.25)
+        var pid: pid_t = 0
+        if AXUIElementGetPid(el, &pid) == .success, pid == getpid() { return false }
+        var sub: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(el, kAXSubroleAttribute as CFString, &sub) == .success else { return false }
+        return (sub as? String) == (kAXMinimizeButtonSubrole as String)
+    }
+}
