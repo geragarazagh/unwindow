@@ -16,7 +16,7 @@ project; `./build` compiles directly with `swiftc`.
 - `window.swift` — the fixed 340 × 306 pt settings window shared with #HEX and OCR: shortcut recorder, Open at Login;
   here with one extra row (Minimize Button) right under the shortcut (`extraNearShortcut`).
 - `updates.swift` — Sparkle 2.10.1 updater.
-- `icon.swift` — draws the icon picture (light and dark) for Icon Composer.
+- `icon/` — the icon pictures (light.png, dark.png: macOS 27's yellow minimise button with its minus, Display P3) for Icon Composer; `icon/src/` draws them from AppKit's own pixels of the button (`render.py`, checked by `check.py`).
 - `test/probe.swift`, `test/stage.sh`, `test/ytest.swift` — run inside a test machine only: stage windows and full-screen
   apps, post the shortcut or a modifier-click on a yellow button, count what is left, time Finder's routes.
 

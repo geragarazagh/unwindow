@@ -42,10 +42,11 @@ swiftc -O -target arm64-apple-macos$min -F vendor -framework Sparkle -Xlinker -r
 
 # App icon, Apple's way (as in #HEX's build, where the reasons are written out): Icon Composer document -> actool ->
 # Assets.car (macOS 26+, follows the theme) and AppIcon.icns (macOS 13-15).
-# On Macs with Command Line Tools only (no Xcode.app), pack AppIcon.icns from icon.swift via sips + iconutil.
-swiftc -O -o $tmp/icon icon.swift
+# On Macs with Command Line Tools only (no Xcode.app), pack AppIcon.icns from icon/light.png via sips + iconutil.
+# The pictures are macOS 27's own minimise light, drawn once from AppKit's pixels by icon/src (Python + SciPy, not
+# needed to build): icon/src/render.py writes icon/light.png and icon/dark.png; the reasons are in its header.
 mkdir -p $tmp/AppIcon.icon/Assets docs
-$tmp/icon $tmp/AppIcon.icon/Assets
+cp icon/light.png icon/dark.png $tmp/AppIcon.icon/Assets/
 if [ $has_xcode -eq 1 ]; then
   # Clear and Tinted take the dark picture (the "tinted" entry): without it they fall back to the light one, and a dark
   # drawing nearly vanishes on the glass; with it the mark is white on glass and tinted in Tinted Dark, as Apple's own
