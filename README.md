@@ -2,7 +2,7 @@
 
 # Unwindow
 
-Window hider for Mac. A shortcut, or a ⌃⇧-click on any window’s yellow button, hides every window on every Space, full screen included, and leaves the bare desktop.
+Window hider for Mac. A shortcut, or a modifier-click on any window’s minimize button, hides every window on every Space, full screen included, and leaves the bare desktop.
 
 Apple silicon, macOS 13 or later.
 
