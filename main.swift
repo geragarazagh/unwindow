@@ -127,6 +127,34 @@ enum FullScreen {
 @MainActor enum Clear {
     static var busy = false
     static var asked = false
+    // Temporary observer that catches an app macOS rebounds into the foreground right after all regular apps hide
+    // (measured on macOS 27.2: 11/24 recorded presses and 5/15 unrecorded; rebound lands ~87 ms after the press,
+    // after a 0 ms rehide has already finished). Removed when the 0.25 s settle window ends or a new press starts.
+    private static var settleObservers: [NSObjectProtocol] = []
+    private static var settleGeneration = 0
+
+    private static func stopSettle() {
+        let nc = NSWorkspace.shared.notificationCenter
+        for o in settleObservers { nc.removeObserver(o) }
+        settleObservers.removeAll()
+    }
+
+    private static func watchRebounds(_ others: [NSRunningApplication], generation: Int) {
+        stopSettle()
+        let byPID = Dictionary(uniqueKeysWithValues: others.map { ($0.processIdentifier, $0) })
+        let nc = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.didUnhideApplicationNotification] {
+            let obs = nc.addObserver(forName: name, object: nil, queue: .main) { n in
+                MainActor.assumeIsolated {
+                    guard settleGeneration == generation,
+                          let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                          let target = byPID[app.processIdentifier] else { return }
+                    target.hide()
+                }
+            }
+            settleObservers.append(obs)
+        }
+    }
 
     // One press. `done` gets what happened once everything is hidden (at once, or after the full-screen exits).
     // The Spaces list (CGSCopyManagedDisplaySpaces) waits for the window server like the window list does, so it is
@@ -135,6 +163,8 @@ enum FullScreen {
     static func run(prompt: Bool, done: ((ClearResult) -> Void)? = nil) {
         if busy { return }   // a second press during the full-screen exit would only cut it short
         busy = true
+        settleGeneration += 1
+        stopSettle()
         let start = CACurrentMediaTime()
         let others = NSWorkspace.shared.runningApplications.filter {
             $0.activationPolicy == .regular && !$0.isTerminated && $0.processIdentifier != me && $0.bundleIdentifier != "com.apple.finder"
@@ -152,18 +182,21 @@ enum FullScreen {
         r.fullScreenWindows = fs.reduce(0) { $0 + $1.value.count }
         func finish(_ r: ClearResult) {
             var r = r
+            settleGeneration += 1
+            let gen = settleGeneration
+            watchRebounds(others, generation: gen)
             hideApps(others, &r)
-            // A window can show again after its app was hidden: a full-screen exit still animating when the hide came
-            // (bare's fixed wait alone left one in 38 presses on macOS 27 test machines, twice, and once in 20 on 13:
-            // Safari). So 0.3 s later (when a full-screen window was taken out) every app that still has a window on screen is hidden once more, before Finder's
-            // windows are minimized (that script holds the main thread for as long as the animations take), and once
-            // more after it.
-            DispatchQueue.main.asyncAfter(deadline: .now() + (r.leftFullScreen > 0 ? 0.3 : 0)) {
+            // A window can show again after its app was hidden: either macOS promotes another just-hidden app when the
+            // frontmost app hides (~87 ms on macOS 27.2), or a full-screen exit was still animating. Wait 0.25 s
+            // (0.3 s after full-screen) while watchRebounds catches any immediate rebound, then re-hide every app
+            // that still owns a window on screen before and after Finder's windows are minimized.
+            DispatchQueue.main.asyncAfter(deadline: .now() + (r.leftFullScreen > 0 ? 0.3 : 0.25)) {
                 MainActor.assumeIsolated {
-                    rehide(others) {
+                    if settleGeneration == gen { stopSettle() }
+                    rehide(others, retries: 2) {
                         minimizeFinder { had in
                             r.finderWindows = had
-                            rehide(others) {
+                            rehide(others, retries: 1) {
                                 r.milliseconds = Int((CACurrentMediaTime() - start) * 1000)
                                 done?(r)
                             }
@@ -205,13 +238,32 @@ enum FullScreen {
     }
 
     static func hideApps(_ others: [NSRunningApplication], _ r: inout ClearResult) {
-        for app in others where !app.isHidden { app.hide(); r.hiddenApps += 1 }
+        // Hide non-frontmost apps first, then the frontmost app: if the frontmost app hides first, macOS often
+        // promotes and unhides one of the other apps as it is hiding.
+        let front = NSWorkspace.shared.frontmostApplication
+        let frontPID = front?.processIdentifier
+        for app in others where !app.isHidden && app.processIdentifier != frontPID {
+            app.hide()
+            r.hiddenApps += 1
+        }
+        if let front, others.contains(where: { $0.processIdentifier == front.processIdentifier }), !front.isHidden {
+            front.hide()
+            r.hiddenApps += 1
+        }
     }
 
-    static func rehide(_ others: [NSRunningApplication], then: @escaping @MainActor () -> Void) {
+    static func rehide(_ others: [NSRunningApplication], retries: Int = 0, then: @escaping @MainActor () -> Void) {
         windowOwners { still in
-            for app in others where still.contains(app.processIdentifier) { app.hide() }
-            then()
+            let remaining = others.filter { still.contains($0.processIdentifier) }
+            if remaining.isEmpty { then(); return }
+            for app in remaining { app.hide() }
+            if retries > 0 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    MainActor.assumeIsolated { rehide(others, retries: retries - 1, then: then) }
+                }
+            } else {
+                then()
+            }
         }
     }
 
