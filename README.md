@@ -13,3 +13,5 @@ brew install geragarazagh/tap/unwindow
 ```
 
 Or download [`Unwindow.dmg`](https://github.com/geragarazagh/unwindow/releases/latest/download/Unwindow.dmg).
+
+With no window, set from the command line: [Unwindow CLI](https://github.com/geragarazagh/unwindow-cli).
