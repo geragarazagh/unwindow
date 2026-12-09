@@ -2,7 +2,7 @@
 name: unwindow
 description: "Clears the Mac screen with Unwindow (every app hidden, full screen left, only the desktop) via unwindow-cli, checks its status and shortcut, or customizes it from source. Use when asked to hide all windows, show a bare desktop, check Unwindow's state, or change how it works."
 license: MIT
-compatibility: "macOS 13 or later (Apple Silicon) with Unwindow installed (brew install geragarazagh/tap/unwindow or /Applications/Unwindow.app)."
+compatibility: "Apple silicon Mac with Unwindow installed (brew install geragarazagh/tap/unwindow or /Applications/Unwindow.app)."
 ---
 
 # Unwindow

@@ -4,7 +4,7 @@
 
 Window hider for Mac. A shortcut, or a modifier-click on any window’s minimize button, hides every window on every Space, full screen included, and leaves the bare desktop.
 
-Apple silicon, macOS 13 or later.
+Apple silicon.
 
 ## Install
 
