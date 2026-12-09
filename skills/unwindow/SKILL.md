@@ -18,6 +18,8 @@ unwindow-cli --help
 /Applications/Unwindow.app/Contents/MacOS/Unwindow --help
 ```
 
+If `unwindow-cli --help` lists `shortcut`, `yellow-button`, `login`, `start`, `stop` and `update`, it is Unwindow's CLI edition (no window, github.com/geragarazagh/unwindow-cli, its own skill `unwindow-cli`): `clear` and `status` answer the same, and its other commands replace this app's window.
+
 If none works, tell the user how to install it (`brew install geragarazagh/tap/unwindow`) and stop.
 
 ## Common tasks

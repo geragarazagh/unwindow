@@ -4,6 +4,10 @@ One shortcut (⌃⌥Esc by default), or a ⌃⇧-click on any window's yellow mi
 takes full-screen windows out of full screen and leaves only the desktop; apps come back by a Dock click or ⌘Tab. Plain Swift + AppKit + Carbon `RegisterEventHotKey`. No Xcode
 project; `./build` compiles directly with `swiftc`.
 
+A windowless edition with the same function, every setting an `unwindow-cli` command and silent updates, is a separate
+repo (geragarazagh/unwindow-cli, a copy of this source with window.swift cut out); a fix to `Clear`, `FullScreen`,
+Finder's route or `yellow.swift` goes into both.
+
 ## Architecture
 
 - `main.swift` — `Clear.run` (one press), `FullScreen` (the two undocumented calls, looked up with `dlsym`), Finder's
