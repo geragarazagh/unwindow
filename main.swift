@@ -141,7 +141,9 @@ enum FullScreen {
 
     private static func watchRebounds(_ others: [NSRunningApplication], generation: Int) {
         stopSettle()
-        let byPID = Dictionary(uniqueKeysWithValues: others.map { ($0.processIdentifier, $0) })
+        // Not uniqueKeysWithValues: it traps on a repeated key, and an app without a pid answers -1 (NSRunningApplication
+        // documentation), so two such entries would crash the press. The first entry per pid is kept.
+        let byPID = Dictionary(others.map { ($0.processIdentifier, $0) }, uniquingKeysWith: { first, _ in first })
         let nc = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.didUnhideApplicationNotification] {
             let obs = nc.addObserver(forName: name, object: nil, queue: .main) { n in
