@@ -10,8 +10,8 @@
 //   its windows again (measured on 27: 3 of 3 back at once), and a click on the desktop would show them anyway. So its
 //   windows are minimized, all at once, by Finder's own Window > Minimize All (⌥⌘M) pressed through Accessibility, off
 //   the main thread: 10 windows in 0.8-1.5 s, where one minimize per window (AppleScript or Accessibility alike) takes
-//   0.6 s a window because the Dock animates them one by one (10 windows: 6-7 s; measured 2026-12-04 on 27, see
-//   NOTES.md). Without Accessibility, AppleScript in a child osascript minimizes them one by one (one Automation
+//   0.6 s a window because the Dock animates them one by one (10 windows: 6-7 s; measured 2026-12-04 on 27).
+//   Without Accessibility, AppleScript in a child osascript minimizes them one by one (one Automation
 //   prompt, «Unwindow wants to control Finder»); Finder drops a minimize sent while another is animating, hence its loop.
 // - A full-screen window keeps its own Space when its app is hidden. Those windows are first taken out of full screen,
 //   which needs Accessibility, and two calls Apple does not document (see FullScreen below). Without Accessibility
@@ -19,8 +19,8 @@
 // - Extra desktops (Desktop 2 and so on) stay, empty: macOS gives apps no way to remove a Space.
 // - A modal alert an app shows while it launches (Music's «Choose Library») can't be hidden.
 //
-// No network except Sparkle's daily update check, no logs, no files; the app keeps only its shortcut and the
-// "launched" flag of its window in UserDefaults.
+// No network except Sparkle's daily update check, no logs, no files; the app keeps only its shortcut, the yellow-button
+// modifiers, whether it asked for Accessibility and the "launched" flag of its window, in UserDefaults.
 
 import AppKit
 import ApplicationServices

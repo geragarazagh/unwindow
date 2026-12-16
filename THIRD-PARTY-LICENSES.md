@@ -1,6 +1,6 @@
 # Third-party licenses
 
-HoldQ itself is under the MIT license in [LICENSE](LICENSE).
+Unwindow itself is under the MIT license in [LICENSE](LICENSE).
 
 ## In the app
 

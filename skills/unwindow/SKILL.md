@@ -18,7 +18,7 @@ unwindow-cli --help
 /Applications/Unwindow.app/Contents/MacOS/Unwindow --help
 ```
 
-If `unwindow-cli --help` lists `shortcut`, `yellow-button`, `login`, `start`, `stop` and `update`, it is Unwindow's CLI edition (no window, github.com/geragarazagh/unwindow-cli, its own skill `unwindow-cli`): `clear` and `status` answer the same, and its other commands replace this app's window.
+If `unwindow-cli --help` lists `shortcut`, `yellow-button`, `login`, `start`, `stop` and `update`, it is Unwindow's CLI edition (no window, github.com/geragarazagh/unwindow-cli, its own skill `unwindow-cli`): `clear` answers the same, `status` adds `accessibility`, and its other commands replace this app's window.
 
 If none works, tell the user how to install it (`brew install geragarazagh/tap/unwindow`) and stop.
 
@@ -28,7 +28,7 @@ If none works, tell the user how to install it (`brew install geragarazagh/tap/u
    ```sh
    unwindow-cli clear --json
    ```
-   Prints what was hidden and what is left (`windowsLeft`, `fullScreenWindowsLeft`); exit 0 when nothing is left. It runs in the calling process, so full-screen windows are taken out only if the terminal (or the app running the command) has Accessibility; `accessibility: false` in the output means it had not.
+   Prints what was hidden and what is left (`windowsLeft`, `fullScreenWindowsLeft`): read these two, since with `--json` the exit code is always 0 (without it, 1 when something is left). It runs in the calling process, so full-screen windows are taken out only if the terminal (or the app running the command) has Accessibility; `accessibility: false` means full-screen windows were found and it had not (with none found it reads `true` either way). Without Accessibility macOS may also ask once to let the terminal control Finder, whose windows are then minimized by AppleScript.
 2. **Status** (version, running, shortcut, yellow-button modifiers, Open at Login):
    ```sh
    unwindow-cli status --json
@@ -36,4 +36,4 @@ If none works, tell the user how to install it (`brew install geragarazagh/tap/u
 
 ## Customizing & rebuilding from source
 
-Clone `https://github.com/geragarazagh/unwindow`, read `AGENTS.md`, change `Clear.run` or the default shortcut in `main.swift`, and run `./build` (Xcode Command Line Tools are enough for ad-hoc builds).
+Clone `https://github.com/geragarazagh/unwindow`, read `AGENTS.md`, change `Clear.run` or the default shortcut (in `main.swift` and, for `status`, in `cli.swift`), and run `./build` (Xcode Command Line Tools are enough for ad-hoc builds).

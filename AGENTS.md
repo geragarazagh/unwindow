@@ -17,8 +17,8 @@ Finder's route or `yellow.swift` goes into both.
   hit-testing for `AXMinimizeButton`, the click swallowed; the modifiers (default ⌃⇧, «Off» possible) in UserDefaults
   `clickMods`.
 - `cli.swift` — `unwindow-cli` (`clear`, `status`, `--version`, `--help`) with the `answersForItself()` guard.
-- `window.swift` — the fixed 340 × 306 pt settings window shared with #HEX and OCR: shortcut recorder, Open at Login;
-  here with one extra row (Minimize Button) right under the shortcut (`extraNearShortcut`).
+- `window.swift` — the fixed settings window shared with #HEX and OCR (340 × 306 pt): shortcut recorder, Open at Login;
+  here 340 pt tall, with one extra row (Minimize Button) right under the shortcut (`extraNearShortcut`).
 - `updates.swift` — Sparkle 2.10.1 updater.
 - `icon/` — the icon pictures (light.png, dark.png: macOS 27's yellow minimise button with its minus, Display P3) for Icon Composer; `icon/src/` draws them from AppKit's own pixels of the button (`render.py`, checked by `check.py`).
 - `test/probe.swift`, `test/stage.sh`, `test/ytest.swift` — run inside a test machine only: stage windows and full-screen
@@ -35,10 +35,11 @@ Finder's route or `yellow.swift` goes into both.
   Minimize Button modifiers are picked, at the first press, at the first full-screen window) runs the yellow-button tap,
   takes full-screen windows out of full screen and presses Finder's Minimize All; without it everything else is still
   hidden and a yellow-button click minimizes as usual. No Input Monitoring. Automation (Finder) only as the fallback for
-  Finder's windows without Accessibility (Finder can't be hidden: it comes forward and shows its windows again); the
+  Finder's windows, without Accessibility or when Minimize All did not work (Finder can't be hidden: it comes forward and shows its windows again); the
   hardened runtime needs the `com.apple.security.automation.apple-events` entitlement for it (`./build` adds it).
-- **Undocumented calls**: `CGSCopyManagedDisplaySpaces`, `_AXUIElementCreateWithRemoteToken`, `_AXUIElementGetWindow`
-  live only in `FullScreen`; a missing symbol turns the full-screen step off, nothing else.
+- **Undocumented calls**: `CGSMainConnectionID`, `CGSCopyManagedDisplaySpaces`, `_AXUIElementCreateWithRemoteToken`, `_AXUIElementGetWindow`
+  live only in `FullScreen`; a missing symbol turns the full-screen step off, nothing else. `cli.swift` looks up one more,
+  `responsibility_get_pid_responsible_for_pid`, to tell a terminal from a double-click.
 - **Nothing comes back by the shortcut**: one press hides; apps return the usual macOS ways.
 - **Testing**: never press the shortcut on a working Mac; it hides everything. Use a test machine (`test/stage.sh`,
-  `test/probe`).
+  with `test/probe` built first: `swiftc -o test/probe test/probe.swift`, `test/ytest` likewise).
