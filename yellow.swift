@@ -58,8 +58,42 @@ import Carbon.HIToolbox
         if YellowTap.onClick == nil {
             YellowTap.onClick = { [weak self] in DispatchQueue.main.async { MainActor.assumeIsolated { self?.action?() } } }
         }
-        if mods != 0 && !running && AXIsProcessTrusted() { YellowTap.start() }
+        if mods != 0 && !running { if AXIsProcessTrusted() { YellowTap.start() } else { seeGrant() } }
         changed?()
+    }
+
+    // On macOS 27 a running process keeps the answer it got first: AXIsProcessTrusted stays false after the grant, and
+    // only a process started after it sees it (measured on Copia and Fully in a 27.2 test machine, 2026-11-15). So a
+    // fresh copy of the app is asked (main.swift, --has-access), and once it says yes this one starts again. Never in
+    // its first minute: should the fresh copy and a restarted one ever disagree, it would restart for good.
+    private var asking = false
+    private func seeGrant() {
+        guard !asking, ProcessInfo.processInfo.systemUptime - Self.launched > 60 || askedHere, let exe = Bundle.main.executableURL else { return }
+        asking = true
+        DispatchQueue.global(qos: .utility).async {
+            let p = Process()
+            p.executableURL = exe; p.arguments = ["--has-access"]; p.environment = [:]
+            let yes = (try? p.run()) != nil && { p.waitUntilExit(); return p.terminationStatus == 0 }()
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self.asking = false
+                    if yes && !AXIsProcessTrusted() { self.restart() }
+                }
+            }
+        }
+    }
+    private static let launched = ProcessInfo.processInfo.systemUptime
+    private var askedHere = false   // macOS's question was shown by this process: its answer was no, so the two can't just disagree
+    var windowShown: () -> Bool = { false }
+
+    // `open` waits for this process to be gone: two copies would hold the shortcut at once.
+    private func restart() {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", "while kill -0 $0 2>/dev/null; do sleep 0.1; done; exec /usr/bin/open -g \"$@\"", "\(getpid())", Bundle.main.bundlePath]
+            + (windowShown() ? [] : ["--args", "--background"])
+        guard (try? p.run()) != nil else { return }
+        NSApp.terminate(nil)
     }
 
     // Apple's own Accessibility prompt, asked on demand: when the person picks the modifiers in the window, or at the
@@ -70,11 +104,12 @@ import Carbon.HIToolbox
         guard Date().timeIntervalSince(lastAsk) > 10 else { return }
         lastAsk = Date()
         _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary)
+        askedHere = true
         watch?.invalidate()
         let until = Date().addingTimeInterval(600)
         watch = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { t in
             MainActor.assumeIsolated {
-                if AXIsProcessTrusted() { YellowButton.shared.start() }
+                if AXIsProcessTrusted() { YellowButton.shared.start() } else { YellowButton.shared.seeGrant() }
                 if YellowButton.shared.running || Date() > until { t.invalidate() }
             }
         }

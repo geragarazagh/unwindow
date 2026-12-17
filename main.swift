@@ -427,6 +427,7 @@ enum FullScreen {
     func applicationDidFinishLaunching(_ n: Notification) {
         let y = YellowButton.shared
         y.action = { [weak self] in self?.press() }
+        y.windowShown = { [weak self] in self?.window?.panel.isVisible == true }
         window = AppWindow(name: "Unwindow", github: "https://github.com/geragarazagh/unwindow",
                            defaultShortcut: Shortcut(key: kVK_Escape, mods: controlKey | optionKey),
                            extra: clickRow(), extraNearShortcut: true,
@@ -446,6 +447,8 @@ enum FullScreen {
         return false
     }
 }
+
+if CommandLine.arguments.dropFirst() == ["--has-access"] { exit(AXIsProcessTrusted() ? 0 : 1) }   // yellow.swift, seeGrant
 
 startInBackgroundIfAtLogin()
 
