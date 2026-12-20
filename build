@@ -43,24 +43,15 @@ swiftc -O -target arm64-apple-macos$min -F vendor -framework Sparkle -Xlinker -r
 # App icon, Apple's way (as in #HEX's build, where the reasons are written out): Icon Composer document -> actool ->
 # Assets.car (macOS 26+, follows the theme) and AppIcon.icns (macOS 13-15).
 # On Macs with Command Line Tools only (no Xcode.app), pack AppIcon.icns from icon/light.png via sips + iconutil.
-# The pictures are macOS 27's own minimise light, drawn once from AppKit's pixels by icon/src (Python + SciPy, not
-# needed to build): icon/src/render.py writes icon/light.png and icon/dark.png; the reasons are in its header.
+# The pictures are macOS 27's minimise button as a thing: yellow glass, path-traced to the measures of AppKit's own pixels.
+# icon/src/go.sh draws icon/light.png, dark.png and tinted.png (not needed to build); the reasons are in its header.
 mkdir -p $tmp/AppIcon.icon/Assets docs
-cp icon/light.png icon/dark.png $tmp/AppIcon.icon/Assets/
+cp icon/light.png icon/dark.png icon/tinted.png $tmp/AppIcon.icon/Assets/
 if [ $has_xcode -eq 1 ]; then
-  # Clear and Tinted take the dark picture (the "tinted" entry): without it they fall back to the light one, and a dark
-  # drawing nearly vanishes on the glass; with it the mark is white on glass and tinted in Tinted Dark, as Apple's own
-  # icons are (ictool renders of all six styles, 2026-11-25).
+  # Clear and Tinted take a picture of their own, light with a dark minus: without one they fall back to the light picture,
+  # whose shadow and colour are lost on the glass.
   cat > $tmp/AppIcon.icon/icon.json <<'JSON'
-{
-  "fill" : "system-light",
-  "fill-specializations" : [ { "appearance" : "dark", "value" : "system-dark" } ],
-  "groups" : [ { "layers" : [ { "name" : "picture", "glass" : false,
-    "image-name-specializations" : [ { "value" : "light.png" }, { "appearance" : "dark", "value" : "dark.png" },
-      { "appearance" : "tinted", "value" : "dark.png" } ] } ],
-    "shadow" : { "kind" : "none", "opacity" : 0.5 }, "translucency" : { "enabled" : false, "value" : 0.5 } } ],
-  "supported-platforms" : { "squares" : [ "macOS" ] }
-}
+{"fill-specializations": [{"value": {"linear-gradient": ["gray:1,1", "gray:0.925,1"], "orientation": {"start": {"x": 0.5, "y": 0}, "stop": {"x": 0.5, "y": 1}}}}, {"appearance": "dark", "value": {"linear-gradient": ["gray:0.192,1", "gray:0.078,1"], "orientation": {"start": {"x": 0.5, "y": 0}, "stop": {"x": 0.5, "y": 1}}}}], "groups": [{"layers": [{"name": "art", "glass": false, "image-name-specializations": [{"value": "light.png"}, {"appearance": "dark", "value": "dark.png"}, {"appearance": "tinted", "value": "tinted.png"}]}], "shadow": {"kind": "none", "opacity": 0}, "specular": false, "translucency": {"enabled": false, "value": 0}}], "supported-platforms": {"squares": ["macOS"]}}
 JSON
   DEVELOPER_DIR=$xc/Developer xcrun actool $tmp/AppIcon.icon --compile "$PWD/$app/Contents/Resources" --platform macosx \
     --minimum-deployment-target $min --app-icon AppIcon --output-partial-info-plist $tmp/icon.plist --target-device mac >/dev/null
