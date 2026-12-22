@@ -267,6 +267,7 @@ final class AppIconView: NSImageView {
         status.textColor = .secondaryLabelColor
         status.alignment = .right
         status.frame = NSRect(x: M, y: 88 + up, width: W - 2 * M, height: 14)
+        status.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(hintClicked)))
         v.addSubview(status)
 
         _ = text(L("Open at Login"), .systemFont(ofSize: 13), .labelColor, NSRect(x: M, y: 59 + loginUp, width: 236, height: 18), .left)
@@ -311,7 +312,7 @@ final class AppIconView: NSImageView {
 
     /// The line under the shortcut, spoken too: a refused key was told in small grey letters only.
     func say(_ s: String) {
-        status.stringValue = s
+        status.stringValue = s; status.textColor = .secondaryLabelColor
         guard !s.isEmpty else { return }
         NSAccessibility.post(element: panel, notification: .announcementRequested, userInfo: [.announcement: s, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
@@ -321,8 +322,19 @@ final class AppIconView: NSImageView {
         keyButton.title = hotKey == nil && !tapOwnsKeys ? L("None") : title(shortcut)
         keyButton.state = .off
         if let cancelKey { cancelButton.title = title(cancelKey); cancelButton.state = .off }
-        status.stringValue = hint?() ?? ""
+        showHint()
         refreshLogin()
+    }
+
+    /// What is missing, as a link: the click opens the place in System Settings where it is given.
+    func showHint() {
+        status.stringValue = hint?() ?? ""
+        status.textColor = status.stringValue.isEmpty ? .secondaryLabelColor : .linkColor
+    }
+    @objc func hintClicked() {
+        guard let h = hint?(), !h.isEmpty, status.stringValue == h,
+              let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") else { return }
+        NSWorkspace.shared.open(u)
     }
 
     func windowDidBecomeKey(_ n: Notification) { refreshLogin() }

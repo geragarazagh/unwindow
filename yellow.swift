@@ -42,6 +42,10 @@ import Carbon.HIToolbox
 
     var running: Bool { YellowTap.port != nil }
 
+    // What the window says while the permission is missing, whatever the button is set to: full-screen windows stay without it.
+    static let hints = ["Full screen and the yellow button need Accessibility…", "Full-screen windows need Accessibility…"]
+    var missing: String { AXIsProcessTrusted() && (mods == 0 || running) ? "" : Self.hints[mods == 0 ? 1 : 0] }
+
     static func flags(_ m: Int) -> UInt64 {
         var f: CGEventFlags = []
         if m & controlKey != 0 { f.insert(.maskControl) }

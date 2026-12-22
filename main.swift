@@ -461,12 +461,12 @@ enum FullScreen {
         window = AppWindow(name: "Unwindow", github: "https://github.com/geragarazagh/unwindow",
                            defaultShortcut: Shortcut(key: kVK_Escape, mods: controlKey | optionKey),
                            extra: clickRow(), extraNearShortcut: true,
-                           hint: { YellowButton.shared.mods != 0 && !YellowButton.shared.running ? L("The yellow button needs Accessibility") : "" }) { [weak self] in
+                           hint: { YellowButton.shared.missing }) { [weak self] in
             self?.press()
         }
         y.changed = { [weak self] in
-            guard let w = self?.window, !w.recording, w.status.stringValue.isEmpty || w.status.stringValue == L("The yellow button needs Accessibility") else { return }
-            w.status.stringValue = w.hint?() ?? ""
+            guard let w = self?.window, !w.recording, w.status.stringValue.isEmpty || YellowButton.hints.contains(w.status.stringValue) else { return }
+            w.showHint()
         }
         y.start()
     }
