@@ -14,7 +14,8 @@ Finder's route or `yellow.swift` goes into both.
   windows minimized (its Minimize All through Accessibility, else AppleScript), the `App` delegate with the Minimize
   Button row.
 - `yellow.swift` — the yellow-button click: an active `CGEventTap` on the mouse on its own thread, Accessibility
-  hit-testing for `AXMinimizeButton`, the click swallowed; the modifiers (default ⌃⇧, «Off» possible) in UserDefaults
+  hit-testing for `AXMinimizeButton` (clears all) and the green button, `AXFullScreenButton` or `AXZoomButton` (clears all
+  but that window's app), the click swallowed; the modifiers (default ⌃⇧, «Off» possible) in UserDefaults
   `clickMods`.
 - `cli.swift` — `unwindow-cli` (`clear`, `status`, `--version`, `--help`) with the `answersForItself()` guard.
 - `window.swift` — the fixed settings window shared with #HEX and OCR (340 × 306 pt): shortcut recorder, Open at Login;

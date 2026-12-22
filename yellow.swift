@@ -1,5 +1,6 @@
 // The yellow button: holding the chosen modifiers (⌃⇧ by default) and clicking any window's minimise button clears the
-// screen as one press of the shortcut does, and that window is not minimised on its own.
+// screen as one press of the shortcut does, and that window is not minimised on its own. The same click on the green
+// button clears it too, but leaves the app of that window, with the window in front.
 //
 // Why it is built this way (measured 2026-12-04 in test machines, macOS 27.2 and 13.7.4, every single modifier and
 // every pair clicked on TextEdit's yellow button, the window in front and behind):
@@ -35,7 +36,7 @@ import Carbon.HIToolbox
         get { Self.loadMods() }
         set { UserDefaults.standard.set(newValue, forKey: "clickMods"); YellowTap.wanted.store(Self.flags(newValue)); start() }
     }
-    var action: (() -> Void)?
+    var action: ((Clicked) -> Void)?
     var changed: (() -> Void)?   // the window redraws its row when the tap starts or stops
     private var watch: Timer?
     private var lastAsk = Date.distantPast   // a press can ask for two reasons at once (full screen, this): one prompt
@@ -56,7 +57,7 @@ import Carbon.HIToolbox
         YellowTap.wanted.store(Self.flags(mods))
         // Set once, before the tap's thread exists: the tap thread reads it, and a later write would race that read.
         if YellowTap.onClick == nil {
-            YellowTap.onClick = { [weak self] in DispatchQueue.main.async { MainActor.assumeIsolated { self?.action?() } } }
+            YellowTap.onClick = { [weak self] c in DispatchQueue.main.async { MainActor.assumeIsolated { self?.action?(c) } } }
         }
         if mods != 0 && !running { if AXIsProcessTrusted() { YellowTap.start() } else { seeGrant() } }
         changed?()
@@ -116,6 +117,25 @@ import Carbon.HIToolbox
     }
 }
 
+// What a click with the modifiers was on. The green button is AXFullScreenButton, or AXZoomButton in windows that can't go
+// full screen and while ⌥ is held (AXRoleConstants.h has both).
+enum TitleButton {
+    case minimize, green
+    init?(subrole: String) {
+        switch subrole {
+        case "AXMinimizeButton": self = .minimize
+        case "AXFullScreenButton", "AXZoomButton": self = .green
+        default: return nil
+        }
+    }
+}
+
+struct Clicked: @unchecked Sendable {   // an AXUIElement is a constant reference, passed on once
+    let button: TitleButton
+    let pid: pid_t
+    let element: AXUIElement
+}
+
 // The tap itself, off the main actor: its callback is a C function on the tap's own thread.
 enum YellowTap {
     final class Flags: @unchecked Sendable {   // one word read by the tap's thread, written by the main thread
@@ -127,7 +147,7 @@ enum YellowTap {
     static let wanted = Flags()
     nonisolated(unsafe) static var port: CFMachPort?
     nonisolated(unsafe) static var thread: Thread?   // runs for the app's life
-    nonisolated(unsafe) static var onClick: (() -> Void)?
+    nonisolated(unsafe) static var onClick: ((Clicked) -> Void)?
     nonisolated(unsafe) static var swallowing = false   // the rest of a click whose mouse-down was taken
     static let mask: UInt64 = CGEventFlags([.maskControl, .maskAlternate, .maskShift, .maskCommand]).rawValue
 
@@ -166,11 +186,11 @@ enum YellowTap {
         case .leftMouseDown:
             YellowTap.swallowing = false
             let want = YellowTap.wanted.load()
-            guard want != 0, event.flags.rawValue & YellowTap.mask == want, YellowTap.isMinimizeButton(at: event.location) else {
+            guard want != 0, event.flags.rawValue & YellowTap.mask == want, let clicked = YellowTap.titleButton(at: event.location) else {
                 return Unmanaged.passUnretained(event)
             }
             YellowTap.swallowing = true
-            YellowTap.onClick?()
+            YellowTap.onClick?(clicked)
             return nil
         case .leftMouseDragged, .leftMouseUp:
             if YellowTap.swallowing {
@@ -183,21 +203,35 @@ enum YellowTap {
         }
     }
 
+    // The window of a clicked button to the front of its app, off the main thread and the tap's: it waits for the app.
+    static func raiseWindow(of c: Clicked) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            AXUIElementSetMessagingTimeout(c.element, 1)
+            var v: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(c.element, kAXWindowAttribute as CFString, &v) == .success, let v,
+                  CFGetTypeID(v) == AXUIElementGetTypeID() else { return }
+            let window = unsafeDowncast(v, to: AXUIElement.self)
+            AXUIElementSetMessagingTimeout(window, 1)
+            AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+        }
+    }
+
     // What is under the pointer, asked of Accessibility with a short limit: an app that does not answer costs 0.25 s.
     // AXUIElementSetMessagingTimeout on the system-wide element sets the process-wide default, so reset it to 0
     // immediately after the hit test and scope the 0.25 s limit to the returned element.
-    static func isMinimizeButton(at p: CGPoint) -> Bool {
+    static func titleButton(at p: CGPoint) -> Clicked? {
         let sys = AXUIElementCreateSystemWide()
         var el: AXUIElement?
         AXUIElementSetMessagingTimeout(sys, 0.25)
         let err = AXUIElementCopyElementAtPosition(sys, Float(p.x), Float(p.y), &el)
         AXUIElementSetMessagingTimeout(sys, 0)
-        guard err == .success, let el else { return false }
+        guard err == .success, let el else { return nil }
         AXUIElementSetMessagingTimeout(el, 0.25)
         var pid: pid_t = 0
-        if AXUIElementGetPid(el, &pid) == .success, pid == getpid() { return false }
+        guard AXUIElementGetPid(el, &pid) == .success, pid != getpid() else { return nil }
         var sub: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(el, kAXSubroleAttribute as CFString, &sub) == .success else { return false }
-        return (sub as? String) == (kAXMinimizeButtonSubrole as String)
+        guard AXUIElementCopyAttributeValue(el, kAXSubroleAttribute as CFString, &sub) == .success,
+              let button = (sub as? String).flatMap(TitleButton.init(subrole:)) else { return nil }
+        return Clicked(button: button, pid: pid, element: el)
     }
 }
