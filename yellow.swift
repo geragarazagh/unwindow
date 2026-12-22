@@ -65,9 +65,9 @@ import Carbon.HIToolbox
         if !watching {
             watching = true
             // Some app's Accessibility changed, perhaps this one's; the notification comes a moment before the change holds.
-            DistributedNotificationCenter.default().addObserver(forName: Notification.Name("com.apple.accessibility.api"), object: nil, queue: nil) { _ in
-                onMain(after: 0.5) { YellowButton.shared.remake() }
-            }
+            // Delivered at once: AppKit holds such notifications back from an app that is not in front, as this one never is.
+            DistributedNotificationCenter.default().addObserver(news, selector: #selector(News.came), name: Notification.Name("com.apple.accessibility.api"),
+                                                                object: nil, suspensionBehavior: .deliverImmediately)
             YellowTap.onOff = { onMain { YellowButton.shared.remake() } }
         }
         // Off: every click of the Mac need not pass through here.
@@ -76,6 +76,10 @@ import Carbon.HIToolbox
         changed?()
     }
     private var watching = false
+    private let news = News()
+    private final class News: NSObject {
+        @objc func came() { onMain(after: 0.5) { YellowButton.shared.remake() } }
+    }
 
     // An active tap whose permission is gone can hold up every click on the Mac, and AXIsProcessTrusted may go on saying
     // yes. Making a tap fails without the permission: so the old one is dropped and a new one asked for.
@@ -109,7 +113,7 @@ import Carbon.HIToolbox
     // `open` waits for this process to be gone: two copies would hold the shortcut at once.
     private func restart() {
         // Not in the middle of a press: Finder's windows would stay.
-        if Clear.running { onMain(after: 0.5) { self.restart() }; return }
+        if Clear.running || Clear.finderRunning { onMain(after: 0.5) { self.restart() }; return }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
         p.arguments = ["-c", "while /bin/kill -0 $0 2>/dev/null; do /bin/sleep 0.1; done; exec /usr/bin/open -g \"$@\"", "\(getpid())", Bundle.main.bundlePath]
@@ -175,9 +179,8 @@ enum YellowTap {
     // Without its port the thread's run loop has nothing left to wait for and ends.
     static func stop() {
         guard let p = port else { return }
-        port = nil; swallowing = false
-        CGEvent.tapEnable(tap: p, enable: false)
-        CFMachPortInvalidate(p)
+        port = nil   // `swallowing` stays: a click begun on the old tap ends on the new one
+        CFMachPortInvalidate(p)   // not tapEnable(false) first: that is told to the callback like a tap macOS switched off
     }
 
     static func start() {
@@ -198,7 +201,7 @@ enum YellowTap {
         case .leftMouseDown:
             YellowTap.swallowing = false
             let want = YellowTap.wanted.load()
-            guard want != 0, event.flags.rawValue & YellowTap.mask == want, YellowTap.isMinimizeButton(at: event.location) else {
+            guard want != 0, event.flags.rawValue & YellowTap.mask == want, YellowTap.isMinimizeButton(at: event.location) == true else {
                 return Unmanaged.passUnretained(event)
             }
             YellowTap.swallowing = true
@@ -207,7 +210,8 @@ enum YellowTap {
             if YellowTap.swallowing {
                 if type == .leftMouseUp {
                     YellowTap.swallowing = false
-                    if YellowTap.isMinimizeButton(at: event.location) { YellowTap.onClick?() }
+                    // Moved off the button: nothing. No answer from a busy app is no «moved off».
+                    if YellowTap.isMinimizeButton(at: event.location) != false { YellowTap.onClick?() }
                 }
                 return nil
             }
@@ -220,18 +224,20 @@ enum YellowTap {
     // What is under the pointer, asked of Accessibility with a short limit: an app that does not answer costs 0.25 s.
     // AXUIElementSetMessagingTimeout on the system-wide element sets the process-wide default, so reset it to 0
     // immediately after the hit test and scope the 0.25 s limit to the returned element.
-    static func isMinimizeButton(at p: CGPoint) -> Bool {
+    // nil: it did not answer in time.
+    static func isMinimizeButton(at p: CGPoint) -> Bool? {
         let sys = AXUIElementCreateSystemWide()
         var el: AXUIElement?
         AXUIElementSetMessagingTimeout(sys, 0.25)
         let err = AXUIElementCopyElementAtPosition(sys, Float(p.x), Float(p.y), &el)
         AXUIElementSetMessagingTimeout(sys, 0)
-        guard err == .success, let el else { return false }
+        guard err == .success, let el else { return err == .cannotComplete ? nil : false }
         AXUIElementSetMessagingTimeout(el, 0.25)
         var pid: pid_t = 0
         if AXUIElementGetPid(el, &pid) == .success, pid == getpid() { return false }
         var sub: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(el, kAXSubroleAttribute as CFString, &sub) == .success else { return false }
+        let got = AXUIElementCopyAttributeValue(el, kAXSubroleAttribute as CFString, &sub)
+        guard got == .success else { return got == .cannotComplete ? nil : false }
         return (sub as? String) == (kAXMinimizeButtonSubrole as String)
     }
 }
