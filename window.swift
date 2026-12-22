@@ -71,6 +71,13 @@ private func title(_ s: Shortcut) -> String {
         + (s.mods & shiftKey != 0 ? "⇧" : "") + (s.mods & cmdKey != 0 ? "⌘" : "") + keyName(s.key)
 }
 
+// Shortcuts every app has: taken, they would clear the screen where a copy or a quit was meant.
+private func usedByApps(_ s: Shortcut) -> Bool {
+    guard s.mods == cmdKey || s.mods == cmdKey | shiftKey else { return false }
+    return [kVK_ANSI_C, kVK_ANSI_V, kVK_ANSI_X, kVK_ANSI_Z, kVK_ANSI_A, kVK_ANSI_S, kVK_ANSI_Q, kVK_ANSI_W, kVK_ANSI_N, kVK_ANSI_O, kVK_ANSI_P,
+            kVK_ANSI_F, kVK_ANSI_T, kVK_ANSI_H, kVK_ANSI_M, kVK_ANSI_Comma, kVK_ANSI_Grave, kVK_Return].contains(s.key)
+}
+
 // Keys macOS lists as its own. Most never reach the app; the ones that do are named as a conflict.
 private func takenByMacOS(_ s: Shortcut) -> Bool {
     var list: Unmanaged<CFArray>?
@@ -401,9 +408,12 @@ final class AppIconView: NSImageView {
         if f.contains(.shift) { mods |= shiftKey }
         let key = Int(e.keyCode)
 
+        // By the letter the key has with ⌘ in the layout in use: on AZERTY ⌘W and ⌘Q are other keys than on QWERTY.
+        let letter = mods == cmdKey ? e.characters(byApplyingModifiers: .command)?.lowercased() : nil
+        if letter == "w" { panel.performClose(nil); return nil }   // pressed to get away, so a recording ends too
+        if letter == "q" { NSApp.terminate(nil); return nil }
         guard recording else {
-            if key == kVK_Escape && mods == 0 || key == kVK_ANSI_W && mods == cmdKey { panel.performClose(nil); return nil }
-            if key == kVK_ANSI_Q && mods == cmdKey { NSApp.terminate(nil); return nil }
+            if key == kVK_Escape && mods == 0 { panel.performClose(nil); return nil }
             return e
         }
         recorded(key: key, mods: mods)
@@ -427,6 +437,7 @@ final class AppIconView: NSImageView {
             return
         }
         if new == cancelKey { status.stringValue = L("Already in use"); return }
+        if usedByApps(new) { say(L("Apps use this shortcut")); return }
         if !tapOwnsKeys && takenByMacOS(new) { status.stringValue = L("Conflicts with macOS"); return }
         if register(new) != noErr && !tapOwnsKeys { status.stringValue = L("This shortcut can’t be used"); return }
         shortcut = new
