@@ -24,7 +24,8 @@ private let functionKeys: [Int: String] = [
 
 private let namedKeys: [Int: String] = [
     kVK_LeftArrow: "←", kVK_RightArrow: "→", kVK_UpArrow: "↑", kVK_DownArrow: "↓", kVK_Home: "↖", kVK_End: "↘",
-    kVK_PageUp: "⇞", kVK_PageDown: "⇟", kVK_ForwardDelete: "⌦", kVK_Delete: "⌫", kVK_Return: "↩", kVK_Tab: "⇥", kVK_Space: "Space", kVK_Escape: "Esc"]
+    kVK_PageUp: "⇞", kVK_PageDown: "⇟", kVK_ForwardDelete: "⌦", kVK_Delete: "⌫", kVK_Return: "↩", kVK_Tab: "⇥", kVK_Space: "Space", kVK_Escape: "Esc",
+    kVK_ANSI_KeypadEnter: "⌤", kVK_ANSI_KeypadClear: "⌧", kVK_Help: "Help"]
 
 let shortcutModifierMask = cmdKey | optionKey | controlKey | shiftKey
 
@@ -60,7 +61,10 @@ private func keyName(_ key: Int) -> String {
     guard UCKeyTranslate(layout, vk, UInt16(kUCKeyActionDisplay), 0, UInt32(LMGetKbdType()),
                          OptionBits(kUCKeyTranslateNoDeadKeysBit), &dead, 4, &count, &chars) == noErr,
           count > 0 else { return "?" }
-    return String(utf16CodeUnits: chars, count: count).uppercased()
+    // Keypad Enter and its like give control characters; ß in capitals would be two letters.
+    let c = String(utf16CodeUnits: chars, count: count), up = c.uppercased()
+    if c.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }) { return "?" }
+    return up.count == c.count && up.lowercased() == c ? up : c
 }
 
 // The command line prints the shortcut the same way.
