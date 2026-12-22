@@ -75,7 +75,9 @@ func visibleWindowCount() -> Int {
 // drops or renames one leaves full-screen windows alone instead of crashing the app.
 enum FullScreen {
     // CGSCopyManagedDisplaySpaces (CoreGraphics, read-only): every display's Spaces; a full-screen Space is type 4 and
-    // names its owner (pid) and its window (fs_wid). Hidden apps keep their full-screen Space, so they are found here.
+    // names its owner (pid) and its window (fs_wid). A Split View is one such Space, whose halves stand in its TileSpaces
+    // (dumped on 27.2, 2026-12-22): the Space itself names only one of them. Hidden apps keep their full-screen Space, so
+    // they are found here.
     static func windows() -> [pid_t: [UInt32]] {
         typealias Conn = @convention(c) () -> Int32
         typealias Copy = @convention(c) (Int32) -> Unmanaged<CFArray>?
@@ -85,7 +87,12 @@ enum FullScreen {
         else { return [:] }
         var out = [pid_t: [UInt32]]()
         for d in arr { for sp in (d["Spaces"] as? [[String: Any]]) ?? [] where (sp["type"] as? Int) == 4 {
-            if let pid = sp["pid"] as? Int, let wid = sp["fs_wid"] as? Int, pid_t(pid) != me { out[pid_t(pid), default: []].append(UInt32(wid)) }
+            let tiles = (sp["TileLayoutManager"] as? [String: Any])?["TileSpaces"] as? [[String: Any]] ?? []
+            for t in tiles + [sp] {
+                guard let pid = (t["pid"] as? Int).flatMap(pid_t.init(exactly:)), let wid = (t["fs_wid"] as? Int).flatMap(UInt32.init(exactly:)),
+                      pid != me, out[pid]?.contains(wid) != true else { continue }
+                out[pid, default: []].append(wid)
+            }
         } }
         return out
     }
