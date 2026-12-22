@@ -473,8 +473,9 @@ enum FullScreen {
                            hint: { YellowButton.shared.missing }) { [weak self] in
             self?.press()
         }
+        window?.onHint = { YellowButton.shared.ask() }
         y.changed = { [weak self] in
-            guard let w = self?.window, !w.recording, w.status.stringValue.isEmpty || YellowButton.hints.contains(w.status.stringValue) else { return }
+            guard let w = self?.window, !w.recording, w.status.stringValue.isEmpty else { return }
             w.showHint()
         }
         y.start()

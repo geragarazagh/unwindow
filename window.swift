@@ -198,6 +198,8 @@ final class AppIconView: NSImageView {
     private let loginQueue = DispatchQueue(label: "login", qos: .userInitiated)
     private var loginClicks = 0   // a status read begun before a click is stale
     let status = NSTextField(labelWithString: "")
+    let hintLink = NSButton(title: "", target: nil, action: nil)
+    var onHint: (() -> Void)?
     // The monitor's token is kept: thrown away, AppKit's observer is unreachable and `leaks` reports it (stress matrix
     // 2026-11-27). The window lives as long as the app, so it is never removed.
     private var keyMonitor: Any?
@@ -238,7 +240,7 @@ final class AppIconView: NSImageView {
         let first = !d.bool(forKey: "launched")
         if first { d.set(true, forKey: "launched") }
         if first || !registered || !CommandLine.arguments.contains("--background") { show() }
-        if !registered { startRecording(); status.stringValue = L("This shortcut can’t be used") }
+        if !registered { startRecording(); say(L("This shortcut can’t be used")) }
     }
 
     // MARK: window
@@ -297,8 +299,10 @@ final class AppIconView: NSImageView {
         status.textColor = .secondaryLabelColor
         status.alignment = .right
         status.frame = NSRect(x: M, y: 88 + up, width: W - 2 * M, height: 14)
-        status.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(hintClicked)))
         v.addSubview(status)
+        hintLink.isBordered = false; hintLink.alignment = .right; hintLink.frame = status.frame; hintLink.isHidden = true
+        hintLink.target = self; hintLink.action = #selector(hintClicked); hintLink.setAccessibilityRole(.link)
+        v.addSubview(hintLink)
 
         _ = text(L("Open at Login"), .systemFont(ofSize: 13), .labelColor, NSRect(x: M, y: 59 + loginUp, width: 236, height: 18), .left)
         loginSwitch.controlSize = .small
@@ -342,7 +346,7 @@ final class AppIconView: NSImageView {
 
     /// The line under the shortcut, spoken too: a refused key was told in small grey letters only.
     func say(_ s: String) {
-        status.stringValue = s; status.textColor = .secondaryLabelColor
+        status.stringValue = s; hintLink.isHidden = true
         guard !s.isEmpty else { return }
         NSAccessibility.post(element: panel, notification: .announcementRequested, userInfo: [.announcement: s, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
@@ -358,13 +362,15 @@ final class AppIconView: NSImageView {
 
     /// What is missing, as a link: the click opens the place in System Settings where it is given.
     func showHint() {
-        status.stringValue = hint?() ?? ""
-        status.textColor = status.stringValue.isEmpty ? .secondaryLabelColor : .linkColor
+        let h = hint?() ?? ""
+        status.stringValue = ""
+        hintLink.isHidden = h.isEmpty
+        let right = NSMutableParagraphStyle(); right.alignment = .right
+        hintLink.attributedTitle = NSAttributedString(string: h, attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.linkColor, .paragraphStyle: right])
     }
     @objc func hintClicked() {
-        guard let h = hint?(), !h.isEmpty, status.stringValue == h,
-              let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") else { return }
-        NSWorkspace.shared.open(u)
+        onHint?()   // macOS's own question puts the app into the list this opens, and the app starts looking for the answer
+        if let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") { NSWorkspace.shared.open(u) }
     }
 
     func windowDidBecomeKey(_ n: Notification) { refreshLogin() }
@@ -460,7 +466,7 @@ final class AppIconView: NSImageView {
         unregister()
         keyButton.title = L("Press a shortcut")
         keyButton.state = .on
-        status.stringValue = ""
+        say("")
     }
 
     func cancelRecording() {
@@ -489,7 +495,7 @@ final class AppIconView: NSImageView {
         // By the letter the key has with ⌘ in the layout in use: on AZERTY ⌘W and ⌘Q are other keys than on QWERTY.
         let letter = mods == cmdKey ? e.characters(byApplyingModifiers: .command)?.lowercased() : nil
         if letter == "w" { panel.performClose(nil); return nil }   // pressed to get away, so a recording ends too
-        if letter == "q" { NSApp.terminate(nil); return nil }
+        if letter == "q" && !recording { NSApp.terminate(nil); return nil }   // recorded, it is refused with a word
         guard recording else {
             if key == kVK_Escape && mods == 0 { panel.performClose(nil); return nil }
             return e
