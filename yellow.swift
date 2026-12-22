@@ -56,7 +56,7 @@ import Carbon.HIToolbox
         YellowTap.wanted.store(Self.flags(mods))
         // Set once, before the tap's thread exists: the tap thread reads it, and a later write would race that read.
         if YellowTap.onClick == nil {
-            YellowTap.onClick = { [weak self] in DispatchQueue.main.async { MainActor.assumeIsolated { self?.action?() } } }
+            YellowTap.onClick = { [weak self] in onMain { self?.action?() } }
         }
         if mods != 0 && !running { if AXIsProcessTrusted() { YellowTap.start() } else { seeGrant() } }
         changed?()

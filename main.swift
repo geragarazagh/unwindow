@@ -28,30 +28,37 @@ import Carbon.HIToolbox
 
 let me = getpid()
 
+// On the main thread, from its run loop and not from a block of the main queue: an alert opened from such a block
+// (Sparkle's own too) holds that queue until it is closed, and every step of a press with it: the shortcut looked dead
+// and the screen cleared by itself at OK (HoldQ's way, 2026-12-17).
+func onMain(after seconds: Double = 0, _ act: @escaping @MainActor () -> Void) {
+    if seconds > 0 { DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + seconds) { onMain(act) }; return }
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) { MainActor.assumeIsolated { act() } }
+    CFRunLoopWakeUp(CFRunLoopGetMain())
+}
+
 // What one press did, for the command line and for tests.
 struct ClearResult {
     var hiddenApps = 0
     var fullScreenWindows = 0     // full-screen windows found on other Spaces
     var leftFullScreen = 0        // of those, the ones taken out of full screen
-    var finderWindows = false     // Finder had windows on screen and was asked to minimize them
+    var finderWindows = false     // Finder had windows on screen and they were minimized
     var accessibility = true      // false: full-screen windows were found but the app may not use Accessibility
     var milliseconds = 0
 }
 
 // PIDs of regular apps with a normal (layer 0) window on the current Space; menu bar, Dock, overlays excluded.
-// The window list is asked for in a detached task and `then` gets it on the main thread: the call waits for the
+// The window list is asked for off the main thread and `then` gets it there: the call waits for the
 // window server, which held the main thread up to 888 ms when it was busy (monkey matrix 2026-12-04, r26 and soak).
 @MainActor func windowOwners(then: @escaping @MainActor (Set<pid_t>) -> Void) {
     let regular = Set(NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }.map { $0.processIdentifier })
-    Task { @MainActor in
-        then(await Task.detached(priority: .userInitiated) {
-            var out = Set<pid_t>()
-            let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-            for w in list where (w[kCGWindowLayer as String] as? Int) == 0 {
-                if let pid = w[kCGWindowOwnerPID as String] as? pid_t, regular.contains(pid), pid != me { out.insert(pid) }
-            }
-            return out
-        }.value)
+    DispatchQueue.global(qos: .userInitiated).async {
+        var out = Set<pid_t>()
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        for w in list where (w[kCGWindowLayer as String] as? Int) == 0 {
+            if let pid = w[kCGWindowOwnerPID as String] as? pid_t, regular.contains(pid), pid != me { out.insert(pid) }
+        }
+        onMain { [out] in then(out) }
     }
 }
 
@@ -146,7 +153,7 @@ enum FullScreen {
         let byPID = Dictionary(others.map { ($0.processIdentifier, $0) }, uniquingKeysWith: { first, _ in first })
         let nc = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.didUnhideApplicationNotification] {
-            let obs = nc.addObserver(forName: name, object: nil, queue: .main) { n in
+            let obs = nc.addObserver(forName: name, object: nil, queue: nil) { n in   // posted on the main thread
                 MainActor.assumeIsolated {
                     guard settleGeneration == generation,
                           let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
@@ -158,23 +165,36 @@ enum FullScreen {
         }
     }
 
+    private static var returned: Set<pid_t> = []   // apps brought to the front after the settle window: by the person
+    private static func watchReturns(generation: Int) {
+        returned = []
+        settleObservers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: nil) { n in
+            let pid = (n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
+            MainActor.assumeIsolated { if settleGeneration == generation, let pid { returned.insert(pid) } }
+        })
+    }
+
+    static var running = false   // a press is under way, Finder's windows included (yellow.swift, restart)
+
     // One press. `done` gets what happened once everything is hidden (at once, or after the full-screen exits).
     // The Spaces list (CGSCopyManagedDisplaySpaces) waits for the window server like the window list does, so it is
-    // asked for in a detached task and the press goes on with it on the main thread; `busy` covers the wait, since a
+    // asked for off the main thread and the press goes on with it there; `busy` covers the wait, since a
     // second press meanwhile would only repeat this one.
     static func run(prompt: Bool, done: ((ClearResult) -> Void)? = nil) {
         if busy { return }   // a second press during the full-screen exit would only cut it short
-        busy = true
+        busy = true; running = true
         settleGeneration += 1
         stopSettle()
         let start = CACurrentMediaTime()
         let others = NSWorkspace.shared.runningApplications.filter {
             $0.activationPolicy == .regular && !$0.isTerminated && $0.processIdentifier != me && $0.bundleIdentifier != "com.apple.finder"
         }
-        Task { @MainActor in
-            let fs = Array(await Task.detached(priority: .userInitiated) { FullScreen.windows() }.value)
-            busy = false
-            press(fs, others, start: start, prompt: prompt, done: done)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let fs = Array(FullScreen.windows())
+            onMain {
+                busy = false
+                press(fs, others, start: start, prompt: prompt, done: done)
+            }
         }
     }
 
@@ -192,16 +212,18 @@ enum FullScreen {
             // frontmost app hides (~87 ms on macOS 27.2), or a full-screen exit was still animating. Wait 0.25 s
             // (0.3 s after full-screen) while watchRebounds catches any immediate rebound, then re-hide every app
             // that still owns a window on screen before and after Finder's windows are minimized.
-            DispatchQueue.main.asyncAfter(deadline: .now() + (r.leftFullScreen > 0 ? 0.3 : 0.25)) {
-                MainActor.assumeIsolated {
-                    if settleGeneration == gen { stopSettle() }
-                    rehide(others, retries: 2) {
-                        minimizeFinder { had in
-                            r.finderWindows = had
-                            rehide(others, retries: 1) {
-                                r.milliseconds = Int((CACurrentMediaTime() - start) * 1000)
-                                done?(r)
-                            }
+            onMain(after: r.leftFullScreen > 0 ? 0.3 : 0.25) {
+                guard settleGeneration == gen else { return }   // a new press has taken over
+                stopSettle()
+                watchReturns(generation: gen)
+                rehide(others, gen, retries: 2) {
+                    minimizeFinder { gone in
+                        r.finderWindows = gone
+                        rehide(others, gen, retries: 1) {
+                            stopSettle()
+                            running = false
+                            r.milliseconds = Int((CACurrentMediaTime() - start) * 1000)
+                            done?(r)
                         }
                     }
                 }
@@ -228,13 +250,11 @@ enum FullScreen {
             DispatchQueue.concurrentPerform(iterations: fs.count) { i in counts[i] = FullScreen.leave(pid: fs[i].key, windows: fs[i].value) }
             let n = counts.reduce(0, +)
             counts.deallocate()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
-                MainActor.assumeIsolated {
-                    var r = r
-                    r.leftFullScreen = n
-                    busy = false
-                    finish(r)
-                }
+            onMain(after: 0.9) {
+                var r = r
+                r.leftFullScreen = n
+                busy = false
+                finish(r)
             }
         }
     }
@@ -254,15 +274,16 @@ enum FullScreen {
         }
     }
 
-    static func rehide(_ others: [NSRunningApplication], retries: Int = 0, then: @escaping @MainActor () -> Void) {
+    // Finder's windows take a second or more, up to 20 s with its question unanswered, and an app the person opened again
+    // meanwhile vanished under their hands: such an app is left alone, and a new press ends the old one's steps.
+    static func rehide(_ others: [NSRunningApplication], _ generation: Int, retries: Int = 0, then: @escaping @MainActor () -> Void) {
         windowOwners { still in
-            let remaining = others.filter { still.contains($0.processIdentifier) }
+            guard settleGeneration == generation else { return }
+            let remaining = others.filter { still.contains($0.processIdentifier) && !returned.contains($0.processIdentifier) }
             if remaining.isEmpty { then(); return }
             for app in remaining { app.hide() }
             if retries > 0 {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                    MainActor.assumeIsolated { rehide(others, retries: retries - 1, then: then) }
-                }
+                onMain(after: 0.25) { rehide(others, generation, retries: retries - 1, then: then) }
             } else {
                 then()
             }
@@ -283,6 +304,12 @@ enum FullScreen {
     nonisolated static func minimizeAllFinder(_ pid: pid_t) -> Bool {
         let deadline = CACurrentMediaTime() + 2
         let app = AXUIElementCreateApplication(pid)
+        func windowIDs() -> Set<Int> {
+            let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+            return Set(list.filter { ($0[kCGWindowLayer as String] as? Int) == 0 && ($0[kCGWindowOwnerPID as String] as? pid_t) == pid }
+                .compactMap { $0[kCGWindowNumber as String] as? Int })
+        }
+        let before = windowIDs()
         func get(_ el: AXUIElement, _ name: String) -> CFTypeRef? {
             let left = deadline - CACurrentMediaTime()
             guard left > 0.01 else { return nil }
@@ -311,16 +338,17 @@ enum FullScreen {
         AXUIElementSetMessagingTimeout(item, 1)
         let pressed = AXUIElementPerformAction(item, kAXPressAction as CFString)
         guard pressed == .success || pressed == .cannotComplete else { return false }
+        // The windows that were there at the press: one opened since is the person's, and one that will not go (a question
+        // Finder asks) is no reason for the script, which asks for a permission more and can do no better.
         let waitUntil = CACurrentMediaTime() + 4
         while CACurrentMediaTime() < waitUntil {
-            let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-            if !list.contains(where: { ($0[kCGWindowLayer as String] as? Int) == 0 && ($0[kCGWindowOwnerPID as String] as? pid_t) == pid }) { return true }
+            if before.isDisjoint(with: windowIDs()) { return true }
             usleep(20_000)
         }
-        return false
+        return !before.isSubset(of: windowIDs())
     }
 
-    // `then` gets whether Finder had windows on screen (and was asked to minimize them).
+    // `then` gets whether Finder had windows on screen and they were minimized.
     static func minimizeFinder(then: @escaping @MainActor (Bool) -> Void) {
         windowOwners { owners in
             let finder = NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == "com.apple.finder" }
@@ -330,30 +358,26 @@ enum FullScreen {
             if AXIsProcessTrusted() {
                 DispatchQueue.global(qos: .userInitiated).async {
                     let ok = minimizeAllFinder(pid)
-                    DispatchQueue.main.async {
-                        MainActor.assumeIsolated {
-                            finderRunning = false
-                            if ok { then(true) } else { minimizeFinderByScript { then(true) } }
-                        }
+                    onMain {
+                        finderRunning = false
+                        if ok { then(true) } else { minimizeFinderByScript(then: then) }
                     }
                 }
                 return
             }
             finderRunning = false
-            minimizeFinderByScript { then(true) }
+            minimizeFinderByScript(then: then)
         }
     }
 
-    static func minimizeFinderByScript(then: @escaping @MainActor () -> Void) {
+    // `then` gets whether it worked: refused («Don't Allow») or stopped, Finder's windows are still there.
+    static func minimizeFinderByScript(then: @escaping @MainActor (Bool) -> Void) {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
         p.arguments = ["-e", """
             tell application "Finder"
                 repeat 12 times
-                    set ids to {}
-                    try
-                        set ids to id of every window whose collapsed is false
-                    end try
+                    set ids to id of every window whose collapsed is false
                     if ids is {} then exit repeat
                     repeat with i in ids
                         try
@@ -367,8 +391,11 @@ enum FullScreen {
         p.standardInput = FileHandle.nullDevice   // never the terminal of a `unwindow-cli clear`
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
-        p.terminationHandler = { _ in DispatchQueue.main.async { MainActor.assumeIsolated { finderRunning = false; then() } } }
-        do { try p.run() } catch { then(); return }
+        p.terminationHandler = { p in
+            let ok = p.terminationReason == .exit && p.terminationStatus == 0
+            onMain { finderRunning = false; then(ok) }
+        }
+        do { try p.run() } catch { then(false); return }
         finderRunning = true
         DispatchQueue.global().asyncAfter(deadline: .now() + 20) { if p.isRunning { p.terminate() } }
     }
