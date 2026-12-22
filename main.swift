@@ -427,7 +427,7 @@ enum FullScreen {
         // window server synchronously who is key next, and a press hammered while it was busy held the main thread up to
         // 4 s on 27 (monkey matrix 2026-12-04).
         if let p = window?.panel, p.isVisible { p.orderOut(nil) }
-        Clear.run(prompt: true)
+        Clear.run(prompt: true) { [weak self] _ in if NSApp.isActive { self?.window?.leave() } }
         YellowButton.shared.start()   // Accessibility given since the last look: the click works from now on
         // The yellow button needs Accessibility: asked once, at the first press (the window says so until it is given).
         let d = UserDefaults.standard

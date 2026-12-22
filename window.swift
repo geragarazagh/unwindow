@@ -386,7 +386,16 @@ final class AppIconView: NSImageView {
     /// window keeps it.
     func windowWillClose(_ n: Notification) {
         cancelRecording()
-        if !NSApp.windows.contains(where: { $0.isVisible && $0 !== panel && $0.styleMask.contains(.titled) }) { NSApp.hide(nil) }
+        leave()
+    }
+
+    /// Where every other app is hidden, as after a press, hiding this one too makes macOS bring one of them up: then Finder,
+    /// the desktop, comes to the front instead.
+    func leave() {
+        if NSApp.windows.contains(where: { $0.isVisible && $0 !== panel && $0.styleMask.contains(.titled) }) { return }
+        let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && !$0.isTerminated }
+        let finder = apps.first { $0.bundleIdentifier == "com.apple.finder" }
+        if let finder, !apps.contains(where: { $0 != finder && !$0.isHidden }) { finder.activate(options: []) } else { NSApp.hide(nil) }
     }
 
     @objc func openLink(_ b: NSButton) {
