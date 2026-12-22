@@ -92,7 +92,8 @@ private func wmClickMods() -> String {
     case "clear", "status":
         break
     default:
-        if named || (cmd.hasPrefix("--") && !guiFlags.contains(cmd)) { wmFail(usage) }
+        // A single dash passes: AppKit takes such arguments (-AppleLanguages …).
+        if named || !cmd.hasPrefix("-") || (cmd.hasPrefix("--") && !guiFlags.contains(cmd)) { wmFail(usage) }
         return false
     }
     if wmAnswersForItself() {
