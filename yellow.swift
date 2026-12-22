@@ -161,6 +161,7 @@ enum YellowTap {
     }
     static let wanted = Flags()
     nonisolated(unsafe) static var port: CFMachPort?
+    nonisolated(unsafe) static var loop: CFRunLoop?   // the thread's
     nonisolated(unsafe) static var thread: Thread?   // runs as long as the tap
     nonisolated(unsafe) static var onClick: (() -> Void)?
     nonisolated(unsafe) static var onOff: (() -> Void)?
@@ -176,6 +177,7 @@ enum YellowTap {
             let m = types.reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
             YellowTap.port = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
                                                eventsOfInterest: m, callback: YellowTap.callback, userInfo: nil)
+            YellowTap.loop = CFRunLoopGetCurrent()
             ready.signal()
             guard let port = YellowTap.port else { return }
             CFRunLoopAddSource(CFRunLoopGetCurrent(), CFMachPortCreateRunLoopSource(nil, port, 0), .commonModes)
@@ -184,10 +186,11 @@ enum YellowTap {
         }
     }
 
-    // Without its port the thread's run loop has nothing left to wait for and ends.
+    // The thread's run loop is stopped by hand: without its port it slept on, one more thread for every tap.
     static func stop() {
         guard let p = port else { return }
         port = nil   // `swallowing` stays: a click begun on the old tap ends on the new one
+        if let l = loop { loop = nil; CFRunLoopStop(l) }
         CFMachPortInvalidate(p)   // not tapEnable(false) first: that is told to the callback like a tap macOS switched off
     }
 
