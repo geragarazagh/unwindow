@@ -13,25 +13,27 @@ if [ -n "${SIGN_ID:-}" ] && [ "$SIGN_ID" != - ] && [ $has_xcode -eq 0 ]; then
   echo "Developer ID builds require full Xcode at $xc (for Assets.car)"; exit 1
 fi
 tmp=$(mktemp -d); trap 'rm -rf $tmp' EXIT
-rm -rf "$app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 
 # Updates: Sparkle, from its release, checked against a pinned checksum. Only what a non-sandboxed app
 # runs goes into the bundle: no XPC services (they serve sandboxed apps), no headers, Apple silicon only.
 sparkle=2.10.1 sparkle_sha=1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27
-if [ ! -d vendor/Sparkle.framework ]; then
+if [ "$(cat vendor/Sparkle.sha 2>/dev/null)" != $sparkle_sha ] || [ ! -d vendor/Sparkle.framework ]; then   # the stamp goes in last
+  rm -rf vendor/Sparkle.framework vendor/Sparkle.sha
   mkdir -p vendor $tmp/sparkle
   curl -fsSL -o $tmp/sparkle.tar.xz https://github.com/sparkle-project/Sparkle/releases/download/$sparkle/Sparkle-$sparkle.tar.xz
   [ "$(shasum -a 256 $tmp/sparkle.tar.xz | cut -d' ' -f1)" = $sparkle_sha ] || { echo "Sparkle checksum mismatch"; exit 1; }
   tar -xf $tmp/sparkle.tar.xz -C $tmp/sparkle Sparkle.framework
   ditto $tmp/sparkle/Sparkle.framework vendor/Sparkle.framework
+  echo $sparkle_sha > vendor/Sparkle.sha
 fi
+rm -rf "$app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 mkdir -p "$app/Contents/Frameworks"
 sp=$app/Contents/Frameworks/Sparkle.framework
 ditto vendor/Sparkle.framework "$sp"
 rm -rf "$sp"/{XPCServices,Headers,PrivateHeaders,Modules} "$sp"/Versions/B/{XPCServices,Headers,PrivateHeaders,Modules}
 for b in Sparkle Autoupdate Updater.app/Contents/MacOS/Updater; do
-  lipo "$sp/Versions/B/$b" -thin arm64 -output $tmp/thin && cp $tmp/thin "$sp/Versions/B/$b"
+  lipo "$sp/Versions/B/$b" -thin arm64 -output $tmp/thin; cp $tmp/thin "$sp/Versions/B/$b"
 done
 
 
