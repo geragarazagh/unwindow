@@ -198,11 +198,13 @@ enum YellowTap {
                 return Unmanaged.passUnretained(event)
             }
             YellowTap.swallowing = true
-            YellowTap.onClick?()
             return nil
         case .leftMouseDragged, .leftMouseUp:
             if YellowTap.swallowing {
-                if type == .leftMouseUp { YellowTap.swallowing = false }
+                if type == .leftMouseUp {
+                    YellowTap.swallowing = false
+                    if YellowTap.isMinimizeButton(at: event.location) { YellowTap.onClick?() }
+                }
                 return nil
             }
             return Unmanaged.passUnretained(event)
