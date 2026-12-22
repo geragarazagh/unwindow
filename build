@@ -18,11 +18,11 @@ tmp=$(mktemp -d); trap 'rm -rf $tmp' EXIT
 # runs goes into the bundle: no XPC services (they serve sandboxed apps), no headers, Apple silicon only.
 sparkle=2.10.1 sparkle_sha=1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27
 if [ "$(cat vendor/Sparkle.sha 2>/dev/null)" != $sparkle_sha ] || [ ! -d vendor/Sparkle.framework ]; then   # the stamp goes in last
-  rm -rf vendor/Sparkle.framework vendor/Sparkle.sha
   mkdir -p vendor $tmp/sparkle
   curl -fsSL -o $tmp/sparkle.tar.xz https://github.com/sparkle-project/Sparkle/releases/download/$sparkle/Sparkle-$sparkle.tar.xz
   [ "$(shasum -a 256 $tmp/sparkle.tar.xz | cut -d' ' -f1)" = $sparkle_sha ] || { echo "Sparkle checksum mismatch"; exit 1; }
   tar -xf $tmp/sparkle.tar.xz -C $tmp/sparkle Sparkle.framework
+  rm -rf vendor/Sparkle.framework vendor/Sparkle.sha
   ditto $tmp/sparkle/Sparkle.framework vendor/Sparkle.framework
   echo $sparkle_sha > vendor/Sparkle.sha
 fi
