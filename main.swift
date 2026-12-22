@@ -166,11 +166,13 @@ enum FullScreen {
     }
 
     private static var returned: Set<pid_t> = []   // apps brought to the front after the settle window: by the person
+    private static var lastHide: CFTimeInterval = 0
     private static func watchReturns(generation: Int) {
-        returned = []
+        returned = []; lastHide = CACurrentMediaTime() - 0.2
         settleObservers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: nil) { n in
             let pid = (n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
-            MainActor.assumeIsolated { if settleGeneration == generation, let pid { returned.insert(pid) } }
+            // Within a moment of a hide of ours it is macOS's own choice of the next app (about 90 ms, see above).
+            MainActor.assumeIsolated { if settleGeneration == generation, CACurrentMediaTime() - lastHide > 0.3, let pid { returned.insert(pid) } }
         })
     }
 
@@ -281,6 +283,7 @@ enum FullScreen {
             guard settleGeneration == generation else { return }
             let remaining = others.filter { still.contains($0.processIdentifier) && !returned.contains($0.processIdentifier) }
             if remaining.isEmpty { then(); return }
+            lastHide = CACurrentMediaTime()
             for app in remaining { app.hide() }
             if retries > 0 {
                 onMain(after: 0.25) { rehide(others, generation, retries: retries - 1, then: then) }
