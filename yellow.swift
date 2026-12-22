@@ -58,8 +58,26 @@ import Carbon.HIToolbox
         if YellowTap.onClick == nil {
             YellowTap.onClick = { [weak self] in onMain { self?.action?() } }
         }
-        if mods != 0 && !running { if AXIsProcessTrusted() { YellowTap.start() } else { seeGrant() } }
+        if !watching {
+            watching = true
+            // Some app's Accessibility changed, perhaps this one's; the notification comes a moment before the change holds.
+            DistributedNotificationCenter.default().addObserver(forName: Notification.Name("com.apple.accessibility.api"), object: nil, queue: nil) { _ in
+                onMain(after: 0.5) { YellowButton.shared.remake() }
+            }
+            YellowTap.onOff = { onMain { YellowButton.shared.remake() } }
+        }
+        // Off: every click of the Mac need not pass through here.
+        if mods == 0 && running { YellowTap.stop() }
+        if AXIsProcessTrusted() { if mods != 0 && !running { YellowTap.start() } } else { seeGrant() }   // full screen needs it too
         changed?()
+    }
+    private var watching = false
+
+    // An active tap whose permission is gone can hold up every click on the Mac, and AXIsProcessTrusted may go on saying
+    // yes. Making a tap fails without the permission: so the old one is dropped and a new one asked for.
+    func remake() {
+        if running { YellowTap.stop() }
+        start()
     }
 
     // On macOS 27 a running process keeps the answer it got first: AXIsProcessTrusted stays false after the grant, and
@@ -74,11 +92,9 @@ import Carbon.HIToolbox
             let p = Process()
             p.executableURL = exe; p.arguments = ["--has-access"]; p.environment = [:]
             let yes = (try? p.run()) != nil && { p.waitUntilExit(); return p.terminationStatus == 0 }()
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    self.asking = false
-                    if yes && !AXIsProcessTrusted() { self.restart() }
-                }
+            onMain {
+                self.asking = false
+                if yes && !AXIsProcessTrusted() { self.restart() }
             }
         }
     }
@@ -88,10 +104,13 @@ import Carbon.HIToolbox
 
     // `open` waits for this process to be gone: two copies would hold the shortcut at once.
     private func restart() {
+        // Not in the middle of a press: Finder's windows would stay.
+        if Clear.running { onMain(after: 0.5) { self.restart() }; return }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
-        p.arguments = ["-c", "while kill -0 $0 2>/dev/null; do sleep 0.1; done; exec /usr/bin/open -g \"$@\"", "\(getpid())", Bundle.main.bundlePath]
+        p.arguments = ["-c", "while /bin/kill -0 $0 2>/dev/null; do /bin/sleep 0.1; done; exec /usr/bin/open -g \"$@\"", "\(getpid())", Bundle.main.bundlePath]
             + (windowShown() ? [] : ["--args", "--background"])
+        p.environment = [:]
         guard (try? p.run()) != nil else { return }
         NSApp.terminate(nil)
     }
@@ -126,8 +145,9 @@ enum YellowTap {
     }
     static let wanted = Flags()
     nonisolated(unsafe) static var port: CFMachPort?
-    nonisolated(unsafe) static var thread: Thread?   // runs for the app's life
+    nonisolated(unsafe) static var thread: Thread?   // runs as long as the tap
     nonisolated(unsafe) static var onClick: (() -> Void)?
+    nonisolated(unsafe) static var onOff: (() -> Void)?
     nonisolated(unsafe) static var swallowing = false   // the rest of a click whose mouse-down was taken
     static let mask: UInt64 = CGEventFlags([.maskControl, .maskAlternate, .maskShift, .maskCommand]).rawValue
 
@@ -148,6 +168,14 @@ enum YellowTap {
         }
     }
 
+    // Without its port the thread's run loop has nothing left to wait for and ends.
+    static func stop() {
+        guard let p = port else { return }
+        port = nil; swallowing = false
+        CGEvent.tapEnable(tap: p, enable: false)
+        CFMachPortInvalidate(p)
+    }
+
     static func start() {
         let t = TapThread()
         t.name = "Unwindow yellow button"
@@ -160,8 +188,8 @@ enum YellowTap {
     static let callback: CGEventTapCallBack = { _, type, event, _ in
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
-            // macOS switches a tap off when a callback was slow; the next click must work again.
-            if let port = YellowTap.port { CGEvent.tapEnable(tap: port, enable: true) }
+            // Switched off because a callback was slow, or because the permission is gone: made anew, which only works with it.
+            YellowTap.onOff?()
             return Unmanaged.passUnretained(event)
         case .leftMouseDown:
             YellowTap.swallowing = false
