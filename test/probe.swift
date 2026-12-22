@@ -76,8 +76,8 @@ func click(_ p: CGPoint, _ mods: Int) {
     let mv = CGEvent(mouseEventSource: src, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left)!; mv.flags = flags; mv.post(tap: .cghidEventTap)
     usleep(120_000)
     let d = CGEvent(mouseEventSource: src, mouseType: .leftMouseDown, mouseCursorPosition: p, mouseButton: .left)!; d.flags = flags; d.post(tap: .cghidEventTap)
-    downAt = Date()
     usleep(80_000)
+    downAt = Date()
     let u = CGEvent(mouseEventSource: src, mouseType: .leftMouseUp, mouseCursorPosition: p, mouseButton: .left)!; u.flags = flags; u.post(tap: .cghidEventTap)
     usleep(20_000)
     for (k, f) in keys.reversed() { flags.remove(f); let e = CGEvent(keyboardEventSource: src, virtualKey: k, keyDown: false)!; e.flags = flags; e.post(tap: .cghidEventTap); usleep(20_000) }
