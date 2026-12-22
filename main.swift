@@ -132,7 +132,9 @@ enum FullScreen {
             var wid: UInt32 = 0
             guard getWid(el, &wid) == .success, left.contains(wid) else { continue }
             left.remove(wid)
-            if AXUIElementSetAttributeValue(el, "AXFullScreen" as CFString, kCFBooleanFalse) == .success { taken += 1 }
+            // A reply later than the limit is no refusal: the message went out.
+            let set = AXUIElementSetAttributeValue(el, "AXFullScreen" as CFString, kCFBooleanFalse)
+            if set == .success || set == .cannotComplete { taken += 1 }
         }
         return taken
     }
@@ -310,8 +312,9 @@ enum FullScreen {
 
     // Finder's Minimize All, found by its key (⌥⌘M), not by its title, which follows the language. Pressed on a
     // background thread; caps the menu walk at 2 s so a wedged Finder cannot hang, then waits until Finder shows no
-    // window (at most 4 s). False when it is not there or did not work.
-    nonisolated static func minimizeAllFinder(_ pid: pid_t) -> Bool {
+    // window (at most 4 s). `.failed` when it is not there or did not work.
+    enum FinderResult { case gone, some, failed }
+    nonisolated static func minimizeAllFinder(_ pid: pid_t) -> FinderResult {
         let deadline = CACurrentMediaTime() + 2
         let app = AXUIElementCreateApplication(pid)
         func windowIDs() -> Set<Int> {
@@ -327,7 +330,7 @@ enum FullScreen {
             var v: CFTypeRef?
             return AXUIElementCopyAttributeValue(el, name as CFString, &v) == .success ? v : nil
         }
-        guard let raw = get(app, kAXMenuBarAttribute), CFGetTypeID(raw) == AXUIElementGetTypeID() else { return false }
+        guard let raw = get(app, kAXMenuBarAttribute), CFGetTypeID(raw) == AXUIElementGetTypeID() else { return .failed }
         let bar = unsafeDowncast(raw, to: AXUIElement.self)
         var item: AXUIElement?
         search: for top in (get(bar, kAXChildrenAttribute) as? [AXUIElement]) ?? [] {
@@ -342,20 +345,20 @@ enum FullScreen {
                 }
             }
         }
-        guard let item, CACurrentMediaTime() < deadline else { return false }
+        guard let item, CACurrentMediaTime() < deadline else { return .failed }
         // The item has its own limit (the app element's does not carry over). A reply later than that is not a failed
         // press: the message went out, so the windows themselves are watched below before the script fallback is tried.
         AXUIElementSetMessagingTimeout(item, 1)
         let pressed = AXUIElementPerformAction(item, kAXPressAction as CFString)
-        guard pressed == .success || pressed == .cannotComplete else { return false }
+        guard pressed == .success || pressed == .cannotComplete else { return .failed }
         // The windows that were there at the press: one opened since is the person's, and one that will not go (a question
         // Finder asks) is no reason for the script, which asks for a permission more and can do no better.
         let waitUntil = CACurrentMediaTime() + 4
         while CACurrentMediaTime() < waitUntil {
-            if before.isDisjoint(with: windowIDs()) { return true }
+            if before.isDisjoint(with: windowIDs()) { return .gone }
             usleep(20_000)
         }
-        return !before.isSubset(of: windowIDs())
+        return pressed == .success || !before.isSubset(of: windowIDs()) ? .some : .failed
     }
 
     // `then` gets whether Finder had windows on screen and they were minimized.
@@ -367,21 +370,21 @@ enum FullScreen {
             let pid = f.processIdentifier
             if AXIsProcessTrusted() {
                 DispatchQueue.global(qos: .userInitiated).async {
-                    let ok = minimizeAllFinder(pid)
+                    let result = minimizeAllFinder(pid)
                     onMain {
                         finderRunning = false
-                        if ok { then(true) } else { minimizeFinderByScript(then: then) }
+                        if result == .failed { minimizeFinderByScript(pid, then: then) } else { then(result == .gone) }
                     }
                 }
                 return
             }
             finderRunning = false
-            minimizeFinderByScript(then: then)
+            minimizeFinderByScript(pid, then: then)
         }
     }
 
     // `then` gets whether it worked: refused («Don't Allow») or stopped, Finder's windows are still there.
-    static func minimizeFinderByScript(then: @escaping @MainActor (Bool) -> Void) {
+    static func minimizeFinderByScript(_ pid: pid_t, then: @escaping @MainActor (Bool) -> Void) {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
         p.arguments = ["-e", """
@@ -401,9 +404,8 @@ enum FullScreen {
         p.standardInput = FileHandle.nullDevice   // never the terminal of a `unwindow-cli clear`
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
-        p.terminationHandler = { p in
-            let ok = p.terminationReason == .exit && p.terminationStatus == 0
-            onMain { finderRunning = false; then(ok) }
+        p.terminationHandler = { _ in
+            onMain { finderRunning = false; windowOwners { then(!$0.contains(pid)) } }   // the script swallows its errors: looked at
         }
         do { try p.run() } catch { then(false); return }
         finderRunning = true
