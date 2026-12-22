@@ -484,6 +484,7 @@ startInBackgroundIfAtLogin()
 
 let args = CommandLine.arguments
 _ = MainActor.assumeIsolated { runUnwindowCLI(args) }
+handOverToRunningCopy()
 
 MainActor.assumeIsolated {
     let app = NSApplication.shared
