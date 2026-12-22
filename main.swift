@@ -1,5 +1,6 @@
 // Unwindow: one shortcut (⌃⌥Esc by default) and every window is gone, on every Space, full screen included; only the
-// desktop is left. Nothing comes back by the shortcut: apps return the usual way, by a click in the Dock or ⌘Tab.
+// desktop is left. Pressed again on the bare desktop, it brings back what it took away (back.swift). One app alone
+// returns the usual way, by a click in the Dock or ⌘Tab.
 //
 // Why it is built this way (macOS 27.2, measured on a Mac with about 30 apps, 27 windows and 2 desktops):
 // - Apps are hidden (NSRunningApplication.hide, the same as ⌘H), not minimized: hiding is instant (about 70 ms for
@@ -42,17 +43,24 @@ struct ClearResult {
 // The window list is asked for in a detached task and `then` gets it on the main thread: the call waits for the
 // window server, which held the main thread up to 888 ms when it was busy (monkey matrix 2026-12-04, r26 and soak).
 @MainActor func windowOwners(then: @escaping @MainActor (Set<pid_t>) -> Void) {
-    let regular = Set(NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }.map { $0.processIdentifier })
+    let regular = regularPIDs()
     Task { @MainActor in
-        then(await Task.detached(priority: .userInitiated) {
-            var out = Set<pid_t>()
-            let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-            for w in list where (w[kCGWindowLayer as String] as? Int) == 0 {
-                if let pid = w[kCGWindowOwnerPID as String] as? pid_t, regular.contains(pid), pid != me { out.insert(pid) }
-            }
-            return out
-        }.value)
+        then(Set(await Task.detached(priority: .userInitiated) { ownersFrontToBack(regular) }.value))
     }
+}
+
+func regularPIDs() -> Set<pid_t> {
+    Set(NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }.map { $0.processIdentifier })
+}
+
+// The same apps in the order their front windows lie: the list of on-screen windows goes from front to back (CGWindow.h).
+func ownersFrontToBack(_ regular: Set<pid_t>) -> [pid_t] {
+    var out = [pid_t]()
+    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+    for w in list where (w[kCGWindowLayer as String] as? Int) == 0 {
+        if let pid = w[kCGWindowOwnerPID as String] as? pid_t, regular.contains(pid), pid != me, !out.contains(pid) { out.append(pid) }
+    }
+    return out
 }
 
 // Normal windows of other regular apps on the current Space: what a person still sees after a press.
@@ -158,11 +166,45 @@ enum FullScreen {
         }
     }
 
+    // What the last press took away, for the press on a bare desktop (back.swift), and Finder's windows it minimized.
+    private static var cleared = Cleared()
+    private static var finderWindows: [AXUIElement] = []
+
+    private static func unhiddenApps() -> Set<pid_t> {
+        Set(NSWorkspace.shared.runningApplications.filter {
+            $0.activationPolicy == .regular && !$0.isHidden && $0.processIdentifier != me && $0.bundleIdentifier != "com.apple.finder"
+        }.map { $0.processIdentifier })
+    }
+
+    // Unhidden from the back to the front, so the front app comes last and gets the keyboard. Windows that were in full
+    // screen come back as ordinary ones. Finder's windows are taken out of the Dock through Accessibility, off the main
+    // thread: each waits for the Dock's animation.
+    private static func bringBack() {
+        settleGeneration += 1
+        stopSettle()   // it hides every app that comes up
+        let (pids, front) = cleared.take(), windows = finderWindows
+        finderWindows = []
+        for pid in pids.reversed() {
+            if let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated, app.isHidden { app.unhide() }
+        }
+        if let front, let app = NSRunningApplication(processIdentifier: front), !app.isTerminated { app.activate(options: []) }
+        if windows.isEmpty { return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            for w in windows.reversed() {
+                AXUIElementSetMessagingTimeout(w, 1)
+                AXUIElementSetAttributeValue(w, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+            }
+        }
+    }
+
     // One press. `done` gets what happened once everything is hidden (at once, or after the full-screen exits).
+    // `mayReturn`: false when there was a window to get rid of that the lists don't count (Unwindow's own, or one of a
+    // menu bar app whose yellow button was clicked).
     // The Spaces list (CGSCopyManagedDisplaySpaces) waits for the window server like the window list does, so it is
     // asked for in a detached task and the press goes on with it on the main thread; `busy` covers the wait, since a
     // second press meanwhile would only repeat this one.
-    static func run(prompt: Bool, done: ((ClearResult) -> Void)? = nil) {
+    static func run(prompt: Bool, mayReturn: Bool = true, done: ((ClearResult) -> Void)? = nil) {
+        let same = cleared.pressed(at: CACurrentMediaTime())
         if busy { return }   // a second press during the full-screen exit would only cut it short
         busy = true
         settleGeneration += 1
@@ -171,15 +213,21 @@ enum FullScreen {
         let others = NSWorkspace.shared.runningApplications.filter {
             $0.activationPolicy == .regular && !$0.isTerminated && $0.processIdentifier != me && $0.bundleIdentifier != "com.apple.finder"
         }
+        let regular = regularPIDs()
         Task { @MainActor in
-            let fs = Array(await Task.detached(priority: .userInitiated) { FullScreen.windows() }.value)
+            let (full, seen) = await Task.detached(priority: .userInitiated) { (FullScreen.windows(), ownersFrontToBack(regular)) }.value
             busy = false
-            press(fs, others, start: start, prompt: prompt, done: done)
+            if mayReturn, cleared.returns(same: same, onScreen: Set(seen), unhidden: unhiddenApps(), fullScreen: Set(full.values.joined())) {
+                bringBack()
+                done?(ClearResult())
+                return
+            }
+            press(Array(full), others, seen: seen, same: same, start: start, prompt: prompt, done: done)
         }
     }
 
-    static func press(_ fs: [(key: pid_t, value: [UInt32])], _ others: [NSRunningApplication], start: CFTimeInterval,
-                      prompt: Bool, done: ((ClearResult) -> Void)?) {
+    static func press(_ fs: [(key: pid_t, value: [UInt32])], _ others: [NSRunningApplication], seen: [pid_t], same: Bool,
+                      start: CFTimeInterval, prompt: Bool, done: ((ClearResult) -> Void)?) {
         var r = ClearResult()
         r.fullScreenWindows = fs.reduce(0) { $0 + $1.value.count }
         func finish(_ r: ClearResult) {
@@ -187,7 +235,8 @@ enum FullScreen {
             settleGeneration += 1
             let gen = settleGeneration
             watchRebounds(others, generation: gen)
-            hideApps(others, &r)
+            let hidden = hideApps(others, &r)
+            if cleared.hid(hidden, seen: seen, fullScreen: Set(fs.flatMap { $0.value }), same: same) { finderWindows = [] }
             // A window can show again after its app was hidden: either macOS promotes another just-hidden app when the
             // frontmost app hides (~87 ms on macOS 27.2), or a full-screen exit was still animating. Wait 0.25 s
             // (0.3 s after full-screen) while watchRebounds catches any immediate rebound, then re-hide every app
@@ -200,6 +249,8 @@ enum FullScreen {
                             r.finderWindows = had
                             rehide(others, retries: 1) {
                                 r.milliseconds = Int((CACurrentMediaTime() - start) * 1000)
+                                let finder = finderWindows.isEmpty ? nil : NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == "com.apple.finder" }
+                                cleared.finished(at: CACurrentMediaTime(), unhidden: unhiddenApps(), finder: finder?.processIdentifier)
                                 done?(r)
                             }
                         }
@@ -239,19 +290,23 @@ enum FullScreen {
         }
     }
 
-    static func hideApps(_ others: [NSRunningApplication], _ r: inout ClearResult) {
+    // Returns the apps it hid: the ones that were hidden already are not this press's to bring back.
+    static func hideApps(_ others: [NSRunningApplication], _ r: inout ClearResult) -> [pid_t] {
+        var hidden = [pid_t]()
         // Hide non-frontmost apps first, then the frontmost app: if the frontmost app hides first, macOS often
         // promotes and unhides one of the other apps as it is hiding.
         let front = NSWorkspace.shared.frontmostApplication
         let frontPID = front?.processIdentifier
         for app in others where !app.isHidden && app.processIdentifier != frontPID {
             app.hide()
-            r.hiddenApps += 1
+            hidden.append(app.processIdentifier)
         }
         if let front, others.contains(where: { $0.processIdentifier == front.processIdentifier }), !front.isHidden {
             front.hide()
-            r.hiddenApps += 1
+            hidden.append(front.processIdentifier)
         }
+        r.hiddenApps = hidden.count
+        return hidden
     }
 
     static func rehide(_ others: [NSRunningApplication], retries: Int = 0, then: @escaping @MainActor () -> Void) {
@@ -279,8 +334,8 @@ enum FullScreen {
 
     // Finder's Minimize All, found by its key (⌥⌘M), not by its title, which follows the language. Pressed on a
     // background thread; caps the menu walk at 2 s so a wedged Finder cannot hang, then waits until Finder shows no
-    // window (at most 4 s). False when it is not there or did not work.
-    nonisolated static func minimizeAllFinder(_ pid: pid_t) -> Bool {
+    // window (at most 4 s). Returns the windows that were open before; nil when it is not there or did not work.
+    nonisolated static func minimizeAllFinder(_ pid: pid_t) -> [AXUIElement]? {
         let deadline = CACurrentMediaTime() + 2
         let app = AXUIElementCreateApplication(pid)
         func get(_ el: AXUIElement, _ name: String) -> CFTypeRef? {
@@ -290,7 +345,7 @@ enum FullScreen {
             var v: CFTypeRef?
             return AXUIElementCopyAttributeValue(el, name as CFString, &v) == .success ? v : nil
         }
-        guard let raw = get(app, kAXMenuBarAttribute), CFGetTypeID(raw) == AXUIElementGetTypeID() else { return false }
+        guard let raw = get(app, kAXMenuBarAttribute), CFGetTypeID(raw) == AXUIElementGetTypeID() else { return nil }
         let bar = unsafeDowncast(raw, to: AXUIElement.self)
         var item: AXUIElement?
         search: for top in (get(bar, kAXChildrenAttribute) as? [AXUIElement]) ?? [] {
@@ -305,19 +360,20 @@ enum FullScreen {
                 }
             }
         }
-        guard let item, CACurrentMediaTime() < deadline else { return false }
+        guard let item, CACurrentMediaTime() < deadline else { return nil }
+        let open = ((get(app, kAXWindowsAttribute) as? [AXUIElement]) ?? []).filter { (get($0, kAXMinimizedAttribute) as? Bool) == false }
         // The item has its own limit (the app element's does not carry over). A reply later than that is not a failed
         // press: the message went out, so the windows themselves are watched below before the script fallback is tried.
         AXUIElementSetMessagingTimeout(item, 1)
         let pressed = AXUIElementPerformAction(item, kAXPressAction as CFString)
-        guard pressed == .success || pressed == .cannotComplete else { return false }
+        guard pressed == .success || pressed == .cannotComplete else { return nil }
         let waitUntil = CACurrentMediaTime() + 4
         while CACurrentMediaTime() < waitUntil {
             let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-            if !list.contains(where: { ($0[kCGWindowLayer as String] as? Int) == 0 && ($0[kCGWindowOwnerPID as String] as? pid_t) == pid }) { return true }
+            if !list.contains(where: { ($0[kCGWindowLayer as String] as? Int) == 0 && ($0[kCGWindowOwnerPID as String] as? pid_t) == pid }) { return open }
             usleep(20_000)
         }
-        return false
+        return nil
     }
 
     // `then` gets whether Finder had windows on screen (and was asked to minimize them).
@@ -329,11 +385,11 @@ enum FullScreen {
             let pid = f.processIdentifier
             if AXIsProcessTrusted() {
                 DispatchQueue.global(qos: .userInitiated).async {
-                    let ok = minimizeAllFinder(pid)
+                    let open = minimizeAllFinder(pid)
                     DispatchQueue.main.async {
                         MainActor.assumeIsolated {
                             finderRunning = false
-                            if ok { then(true) } else { minimizeFinderByScript { then(true) } }
+                            if let open { finderWindows += open; then(true) } else { minimizeFinderByScript { then(true) } }
                         }
                     }
                 }
@@ -383,12 +439,13 @@ enum FullScreen {
                                          ("⌃⇧⌘", controlKey | shiftKey | cmdKey), ("⌃", controlKey), ("⇧", shiftKey), ("⌘", cmdKey),
                                          ("⌃⌥", controlKey | optionKey), ("⌥⇧", optionKey | shiftKey), ("⌥⌘", optionKey | cmdKey)]
 
-    func press() {
+    func press(click: Bool = false) {
         // The app's own window goes too: after a press only the desktop is left. Only when it shows: an orderOut asks the
         // window server synchronously who is key next, and a press hammered while it was busy held the main thread up to
         // 4 s on 27 (monkey matrix 2026-12-04).
-        if let p = window?.panel, p.isVisible { p.orderOut(nil) }
-        Clear.run(prompt: true)
+        var mayReturn = !click
+        if let p = window?.panel, p.isVisible { p.orderOut(nil); mayReturn = false }
+        Clear.run(prompt: true, mayReturn: mayReturn)
         YellowButton.shared.start()   // Accessibility given since the last look: the click works from now on
         // The yellow button needs Accessibility: asked once, at the first press (the window says so until it is given).
         let d = UserDefaults.standard
@@ -426,7 +483,7 @@ enum FullScreen {
 
     func applicationDidFinishLaunching(_ n: Notification) {
         let y = YellowButton.shared
-        y.action = { [weak self] in self?.press() }
+        y.action = { [weak self] in self?.press(click: true) }
         y.windowShown = { [weak self] in self?.window?.panel.isVisible == true }
         window = AppWindow(name: "Unwindow", github: "https://github.com/geragarazagh/unwindow",
                            defaultShortcut: Shortcut(key: kVK_Escape, mods: controlKey | optionKey),

@@ -1,7 +1,7 @@
 # AGENTS.md — Unwindow
 
 One shortcut (⌃⌥Esc by default), or a ⌃⇧-click on any window's yellow minimise button, hides every app on every Space,
-takes full-screen windows out of full screen and leaves only the desktop; apps come back by a Dock click or ⌘Tab. Plain Swift + AppKit + Carbon `RegisterEventHotKey`. No Xcode
+takes full-screen windows out of full screen and leaves only the desktop; the shortcut pressed again there brings them back, a Dock click or ⌘Tab one app. Plain Swift + AppKit + Carbon `RegisterEventHotKey`. No Xcode
 project; `./build` compiles directly with `swiftc`.
 
 A windowless edition with the same function, every setting an `unwindow-cli` command and silent updates, is a separate
@@ -13,6 +13,7 @@ Finder's route or `yellow.swift` goes into both.
 - `main.swift` — `Clear.run` (one press), `FullScreen` (the two undocumented calls, looked up with `dlsym`), Finder's
   windows minimized (its Minimize All through Accessibility, else AppleScript), the `App` delegate with the Minimize
   Button row.
+- `back.swift` — what a press on a bare desktop brings back: the decision and its memory, over plain numbers (no AppKit).
 - `yellow.swift` — the yellow-button click: an active `CGEventTap` on the mouse on its own thread, Accessibility
   hit-testing for `AXMinimizeButton`, the click swallowed; the modifiers (default ⌃⇧, «Off» possible) in UserDefaults
   `clickMods`.
@@ -23,6 +24,7 @@ Finder's route or `yellow.swift` goes into both.
 - `icon/` — the icon pictures (light.png, dark.png: macOS 27's yellow minimise button with its minus, Display P3) for Icon Composer; `icon/src/` draws them from AppKit's own pixels of the button (`render.py`, checked by `check.py`).
 - `test/probe.swift`, `test/stage.sh`, `test/ytest.swift` — run inside a test machine only: stage windows and full-screen
   apps, post the shortcut or a modifier-click on a yellow button, count what is left, time Finder's routes.
+- `test/backtest.swift` — the decision of `back.swift`, on any machine (its first line has the command).
 
 ## Build
 
@@ -40,6 +42,7 @@ Finder's route or `yellow.swift` goes into both.
 - **Undocumented calls**: `CGSMainConnectionID`, `CGSCopyManagedDisplaySpaces`, `_AXUIElementCreateWithRemoteToken`, `_AXUIElementGetWindow`
   live only in `FullScreen`; a missing symbol turns the full-screen step off, nothing else. `cli.swift` looks up one more,
   `responsibility_get_pid_responsible_for_pid`, to tell a terminal from a double-click.
-- **Nothing comes back by the shortcut**: one press hides; apps return the usual macOS ways.
+- **A press with anything on screen hides, always**; windows come back by the shortcut only on a desktop that is bare, and
+  never by the second of two quick presses.
 - **Testing**: never press the shortcut on a working Mac; it hides everything. Use a test machine (`test/stage.sh`,
   with `test/probe` built first: `swiftc -o test/probe test/probe.swift`, `test/ytest` likewise).
