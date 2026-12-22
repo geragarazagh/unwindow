@@ -192,7 +192,7 @@ final class AppIconView: NSImageView {
                      EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyReleased))]
         InstallEventHandler(GetApplicationEventTarget(), { _, event, _ in
             let pressed = GetEventKind(event) == UInt32(kEventHotKeyPressed)
-            DispatchQueue.main.async { if pressed { onHotKey?() } else { onHotKeyUp?() } }
+            onMain { if pressed { onHotKey?() } else { onHotKeyUp?() } }
             return noErr
         }, 2, &specs, nil, nil)
 
@@ -218,6 +218,8 @@ final class AppIconView: NSImageView {
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
         panel.delegate = self
+        panel.title = name   // for VoiceOver; the window itself shows the name under the icon
+        panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
         panel.standardWindowButton(.miniaturizeButton)?.isHidden = true
         panel.standardWindowButton(.zoomButton)?.isHidden = true
@@ -236,6 +238,7 @@ final class AppIconView: NSImageView {
         }
 
         let icon = AppIconView(frame: NSRect(x: (W - 64) / 2, y: 216 + top, width: 64, height: 64))
+        icon.setAccessibilityElement(false)
         v.addSubview(icon)
         _ = text(name, .boldSystemFont(ofSize: 15), .labelColor, NSRect(x: M, y: 190 + top, width: W - 2 * M, height: 20), .center)
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
@@ -244,18 +247,17 @@ final class AppIconView: NSImageView {
         updates.bezelStyle = .rounded
         updates.controlSize = .small
         updates.font = .systemFont(ofSize: 11)
-        updates.refusesFirstResponder = true
         updates.sizeToFit()
         updates.frame.origin = NSPoint(x: (W - updates.frame.width) / 2, y: 142 + top)
         v.addSubview(updates)
 
         func keyRow(_ label: String, _ button: NSButton, _ y: CGFloat, _ action: Selector) {
-            _ = text(label, .systemFont(ofSize: 13), .labelColor, NSRect(x: M, y: y + 5, width: 136, height: 18), .left)
+            let l = text(label, .systemFont(ofSize: 13), .labelColor, NSRect(x: M, y: y + 5, width: 136, height: 18), .left)
             button.frame = NSRect(x: W - M - 160, y: y, width: 160, height: 28)
             button.bezelStyle = .rounded
             button.setButtonType(.pushOnPushOff)
             button.target = self; button.action = action
-            button.refusesFirstResponder = true
+            button.setAccessibilityTitleUIElement(l)
             v.addSubview(button)
         }
         // With a second key the first one needs its own name: «Сочетание клавиш» beside «Отмена записи» said nothing.
@@ -273,7 +275,7 @@ final class AppIconView: NSImageView {
         loginSwitch.sizeToFit()
         loginSwitch.frame.origin = NSPoint(x: W - M - loginSwitch.frame.width + 5, y: 58 + loginUp)   // the switch draws 5 pt inside its frame
         loginSwitch.target = self; loginSwitch.action = #selector(loginChanged)
-        loginSwitch.refusesFirstResponder = true
+        loginSwitch.setAccessibilityLabel(L("Open at Login"))
         v.addSubview(loginSwitch)
 
         var x = M
@@ -282,7 +284,7 @@ final class AppIconView: NSImageView {
             b.isBordered = false
             b.attributedTitle = NSAttributedString(string: label, attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.linkColor])
             b.toolTip = url
-            b.refusesFirstResponder = true
+            b.setAccessibilityRole(.link)
             b.sizeToFit()
             b.frame.origin = NSPoint(x: x, y: 20)
             v.addSubview(b)
@@ -293,7 +295,6 @@ final class AppIconView: NSImageView {
         quit.bezelStyle = .rounded
         quit.controlSize = .small
         quit.font = .systemFont(ofSize: 11)
-        quit.refusesFirstResponder = true
         quit.sizeToFit()
         quit.frame.origin = NSPoint(x: W - M - quit.frame.width, y: 16)
         v.addSubview(quit)
@@ -304,11 +305,20 @@ final class AppIconView: NSImageView {
         if !panel.isVisible { panel.center() }
         panel.orderFrontRegardless()
         panel.makeKey()
+        panel.makeFirstResponder(nil)   // no control is marked until Tab is pressed
         NSApp.activate(ignoringOtherApps: true)
         Updates.shared.appOpened()
     }
 
+    /// The line under the shortcut, spoken too: a refused key was told in small grey letters only.
+    func say(_ s: String) {
+        status.stringValue = s
+        guard !s.isEmpty else { return }
+        NSAccessibility.post(element: panel, notification: .announcementRequested, userInfo: [.announcement: s, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+    }
+
     func refresh() {
+        if recording { return }   // the menu below or a second opening of the app must not end it half way
         keyButton.title = hotKey == nil && !tapOwnsKeys ? L("None") : title(shortcut)
         keyButton.state = .off
         if let cancelKey { cancelButton.title = title(cancelKey); cancelButton.state = .off }
@@ -329,7 +339,13 @@ final class AppIconView: NSImageView {
         }
     }
     func windowDidResignKey(_ n: Notification) { cancelRecording() }
-    func windowWillClose(_ n: Notification) { cancelRecording() }
+    /// Closing gives the front back to the app before: with only a hidden panel left this app stayed frontmost, and typing
+    /// went nowhere until a click (measured on HoldQ's same window, 13 and 27, 2026-12-17). An open alert or Sparkle's
+    /// window keeps it.
+    func windowWillClose(_ n: Notification) {
+        cancelRecording()
+        if !NSApp.windows.contains(where: { $0.isVisible && $0 !== panel && $0.styleMask.contains(.titled) }) { NSApp.hide(nil) }
+    }
 
     @objc func openLink(_ b: NSButton) {
         if let s = b.toolTip, let u = URL(string: s) { NSWorkspace.shared.open(u) }
@@ -428,7 +444,7 @@ final class AppIconView: NSImageView {
         let new = Shortcut(key: key, mods: mods)
         // A plain letter or Shift + letter would stop typing that letter everywhere. F-keys type nothing.
         if mods & (cmdKey | optionKey | controlKey) == 0 && functionKeys[key] == nil && !(recordingCancel && key == kVK_Escape) {
-            status.stringValue = L("Needs ⌘, ⌥ or ⌃")
+            say(L("Needs ⌘, ⌥ or ⌃"))
             return
         }
         if recordingCancel {
@@ -442,8 +458,8 @@ final class AppIconView: NSImageView {
         }
         if new == cancelKey { status.stringValue = L("Already in use"); return }
         if usedByApps(new) { say(L("Apps use this shortcut")); return }
-        if !tapOwnsKeys && takenByMacOS(new) { status.stringValue = L("Conflicts with macOS"); return }
-        if register(new) != noErr && !tapOwnsKeys { status.stringValue = L("This shortcut can’t be used"); return }
+        if !tapOwnsKeys && takenByMacOS(new) { say(L("Conflicts with macOS")); return }
+        if register(new) != noErr && !tapOwnsKeys { say(L("This shortcut can’t be used")); return }
         shortcut = new
         UserDefaults.standard.set(key, forKey: "key")   // nosemgrep (a shortcut key code in the app's own defaults, not a secret)
         UserDefaults.standard.set(mods, forKey: "mods")

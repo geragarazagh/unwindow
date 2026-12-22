@@ -441,7 +441,7 @@ enum FullScreen {
         clickPopup.addItem(withTitle: L("Off")); clickPopup.lastItem?.tag = 0
         clickPopup.frame = NSRect(x: W - M - 160, y: 3, width: 160, height: 28)
         clickPopup.target = self; clickPopup.action = #selector(clickChanged)
-        clickPopup.refusesFirstResponder = true
+        clickPopup.setAccessibilityLabel(L("Minimize Button"))
         clickPopup.toolTip = L("Hold these keys and click any window’s yellow button to clear the screen")
         clickPopup.selectItem(withTag: YellowButton.shared.mods)
         row.addSubview(clickPopup)
