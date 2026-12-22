@@ -1,6 +1,6 @@
 .DS_Store
 Unwindow.app
-vendor/Sparkle.framework
+vendor/
 *.dmg
 .release
 appcast.xml
