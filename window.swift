@@ -78,8 +78,7 @@ private func title(_ s: Shortcut) -> String {
 // Shortcuts every app has: taken, they would clear the screen where a copy or a quit was meant.
 private func usedByApps(_ s: Shortcut) -> Bool {
     guard s.mods == cmdKey || s.mods == cmdKey | shiftKey else { return false }
-    return [kVK_ANSI_C, kVK_ANSI_V, kVK_ANSI_X, kVK_ANSI_Z, kVK_ANSI_A, kVK_ANSI_S, kVK_ANSI_Q, kVK_ANSI_W, kVK_ANSI_N, kVK_ANSI_O, kVK_ANSI_P,
-            kVK_ANSI_F, kVK_ANSI_T, kVK_ANSI_H, kVK_ANSI_M, kVK_ANSI_Comma, kVK_ANSI_Grave, kVK_Return].contains(s.key)
+    return s.key == kVK_Return || "CVXZASQWNOPFTHM,`".contains(keyName(s.key))   // by the letter in the Latin layout, as on Dvorak or AZERTY
 }
 
 // Keys macOS lists as its own. Most never reach the app; the ones that do are named as a conflict.
