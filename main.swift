@@ -103,7 +103,7 @@ enum FullScreen {
 
     static func leave(pid: pid_t, windows: [UInt32]) -> Int {
         guard let makeEl, let getWid else { return 0 }
-        var left = Set(windows)
+        var left = Set(windows), taken = 0
         // An app that does not answer Accessibility would make each of up to 32,767 lookups wait for macOS's default
         // limit, and the press (`busy`) with it: every lookup is limited to 0.25 s and the whole scan to 3 s (a normal
         // scan takes 0.6 s at worst). Found by the security pass before 0.1 (2026-12-04).
@@ -124,10 +124,10 @@ enum FullScreen {
                   (role as? String) == "AXWindow" else { continue }
             var wid: UInt32 = 0
             guard getWid(el, &wid) == .success, left.contains(wid) else { continue }
-            AXUIElementSetAttributeValue(el, "AXFullScreen" as CFString, kCFBooleanFalse)
             left.remove(wid)
+            if AXUIElementSetAttributeValue(el, "AXFullScreen" as CFString, kCFBooleanFalse) == .success { taken += 1 }
         }
-        return windows.count - left.count
+        return taken
     }
 }
 
