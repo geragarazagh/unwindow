@@ -72,13 +72,21 @@ import Carbon.HIToolbox
         }
         // Off: every click of the Mac need not pass through here.
         if mods == 0 && running { YellowTap.stop() }
-        if AXIsProcessTrusted() { if mods != 0 && !running { YellowTap.start() } } else { seeGrant() }   // full screen needs it too
+        // Full screen needs it too, hence the look with the button Off. After the permission was taken away and given back the
+        // process may say yes and get no tap (27.2, 2026-12-22): then too a fresh copy is asked.
+        if AXIsProcessTrusted(), mods != 0, !running { YellowTap.start() }
+        if lacking { seeGrant() }
         changed?()
     }
+    fileprivate var lacking: Bool { !AXIsProcessTrusted() || mods != 0 && !running }
     private var watching = false
     private let news = News()
     private final class News: NSObject {
-        @objc func came() { onMain(after: 0.5) { YellowButton.shared.remake() } }
+        // Looked at again later: the answer may lag behind the news.
+        @objc func came() {
+            onMain(after: 0.5) { YellowButton.shared.remake() }
+            for s in [3.0, 8, 20] { onMain(after: s) { if YellowButton.shared.lacking { YellowButton.shared.start() } } }
+        }
     }
 
     // An active tap whose permission is gone can hold up every click on the Mac, and AXIsProcessTrusted may go on saying
@@ -102,7 +110,7 @@ import Carbon.HIToolbox
             let yes = (try? p.run()) != nil && { p.waitUntilExit(); return p.terminationStatus == 0 }()
             onMain {
                 self.asking = false
-                if yes && !AXIsProcessTrusted() { self.restart() }
+                if yes && self.lacking { self.restart() }
             }
         }
     }
