@@ -74,4 +74,4 @@ int main(int c,char**v){int W=atoi(v[2]),S=atoi(v[3]);for(int i=4;i<c;i++){strin
   {F bw=g("bw",.559f)*R,bh=g("bh",.134f)*R;for(int j=0;j<1024;j++)for(int i=0;i<1024;i++){F x=max((F)fabs(i-511.5f)-(bw-bh),0.f),y=j-511.5f;AS[j*1024+i]=sqrt(x*x+y*y)-bh;}}FILE*f;
   vector<F>b(W*W*4);atomic<int>row{0};vector<thread>th;F st=1024.f/W;
   for(unsigned k=0;k<thread::hardware_concurrency();k++)th.emplace_back([&]{int j;while((j=row++)<W){Rn r{0x9E3779B97F4A7C15ull*(j+1)};for(int i=0;i<10;i++)r.u();for(int i=0;i<W;i++){double a[4]={0,0,0,0};for(int s=0;s<S;s++){F L[3],cv;path({(i+r.u())*st-512,(j+r.u())*st-512,2*max(H,MH)+LIFT+20},{0,0,-1},r,L,cv);for(int q=0;q<3;q++)a[q]+=min(L[q],6.f);a[3]+=cv;}for(int q=0;q<4;q++)b[(j*W+i)*4+q]=a[q]/S;}}});
-  for(auto&t:th)t.join();f=fopen(v[1],"wb");fwrite(&b[0],4,b.size(),f);fclose(f);}
+  for(auto&t:th)t.join();f=fopen(v[1],"wb");fwrite(&b[0],4,b.size(),f);fclose(f);}  // nosemgrep (the picture file named by whoever runs this drawing tool by hand)
