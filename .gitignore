@@ -4,7 +4,4 @@ vendor/
 *.dmg
 .release
 appcast.xml
-test/probe
-test/ytest
 __pycache__/
-test/backtest

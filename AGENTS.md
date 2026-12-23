@@ -22,9 +22,6 @@ Finder's route or `yellow.swift` goes into both.
   here 340 pt tall, with one extra row (Minimize Button) right under the shortcut (`extraNearShortcut`).
 - `updates.swift` — Sparkle 2.10.1 updater.
 - `icon/` — the icon pictures (light.png, dark.png, tinted.png: macOS 27's yellow minimise button as a piece of glass) for Icon Composer; `icon/src/go.sh` traces them (a small path tracer, bead.cpp; not needed to build).
-- `test/probe.swift`, `test/stage.sh`, `test/ytest.swift` — run inside a test machine only: stage windows and full-screen
-  apps, post the shortcut or a modifier-click on a yellow button, count what is left, time Finder's routes.
-- `test/backtest.swift` — the decision of `back.swift`, on any machine (its first line has the command).
 
 ## Build
 
@@ -44,5 +41,4 @@ Finder's route or `yellow.swift` goes into both.
   `responsibility_get_pid_responsible_for_pid`, to tell a terminal from a double-click.
 - **A press with anything on screen hides, always**; windows come back by the shortcut only on a desktop that is bare, and
   never by the second of two quick presses (under a second apart).
-- **Testing**: never press the shortcut on a working Mac; it hides everything. Use a test machine (`test/stage.sh`,
-  with `test/probe` built first: `swiftc -o test/probe test/probe.swift`, `test/ytest` likewise).
+- **Testing**: never press the shortcut on a working Mac; it hides everything. Use a test machine.
