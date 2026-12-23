@@ -9,7 +9,7 @@
             let same = c.pressed(at: t)
             if c.returns(same: same, onScreen: Set(seen), unhidden: Set(unhidden), fullScreen: fs) { return true }
             c.hid(unhidden, seen: seen, fullScreen: fs, same: same)
-            c.finished(at: t + 0.3, unhidden: left, finder: f)
+            c.finished(unhidden: left, finder: f)
             return false
         }
         var c = Cleared()
@@ -48,15 +48,12 @@
         c = Cleared(); _ = press(&c, 0, unhidden: [5, 7])
         check("windows only on other Spaces: no app in front", c.take() == ([5, 7], nil))
 
-        c = Cleared()
-        var same = c.pressed(at: 0); c.hid([5], seen: [5], fullScreen: [], same: same)
-        same = c.pressed(at: 4)   // the first one still works: Finder's windows take seconds
-        check("a press while the last one works does not return", same && !c.returns(same: same, onScreen: [], unhidden: [], fullScreen: []))
-        c.hid([], seen: [], fullScreen: [], same: same)
-        c.finished(at: 5, unhidden: [], finder: nil); c.finished(at: 5.2, unhidden: [], finder: nil)
-        check("over, both", !c.working && c.apps == [5])
-        check("quick is counted from the end too", c.pressed(at: 6))
-        check("later returns", !c.pressed(at: 8))
+        c = Cleared(); _ = c.pressed(at: 0); c.hid([5], seen: [5], fullScreen: [], same: false)
+        check("the last one still at Finder's windows, all gone from sight: returns", !c.pressed(at: 3) && c.returns(same: false, onScreen: [], unhidden: [], fullScreen: []))
+        c = Cleared(); _ = c.pressed(at: 0); c.hid([5], seen: [5, finder], fullScreen: [], same: false)
+        c.hid([], seen: [finder], fullScreen: [], same: false); c.finished(unhidden: [], finder: finder)
+        check("pressed again while Finder's windows were still going: nothing is forgotten", c.apps == [5, finder])
+        check("Finder's still there: hides", !c.returns(same: false, onScreen: [finder], unhidden: [], fullScreen: []))
         print(bad == 0 ? "ALL OK" : "\(bad) FAILED")
     }
 }

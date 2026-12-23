@@ -6,7 +6,9 @@
 //
 // - What comes back is what the last press hid and no more: apps that were hidden before it stay hidden.
 // - Several quick presses are one press: people hammer a key that must clear the screen now, and the second press must
-//   not undo the first. So a press sooner than `quick` after the last one, or while that one still works, only hides.
+//   not undo the first. So a press sooner than `quick` after the last one only hides. Counted from press to press: the
+//   steps after the hiding (Finder's windows, a second look) take 2-3 s that a person does not see, and a press on the
+//   desktop he sees bare did nothing (test machine 2026-12-23). bringBack ends those steps.
 // - «Bare» means no window of a regular app on this Space, with no exception. Only what can't be seen from here is allowed
 //   for, when it was so after the last press too: a full-screen window left without Accessibility, a windowless app that
 //   doesn't take the hiding.
@@ -16,14 +18,14 @@ struct Cleared {
 
     private(set) var apps: [Int32] = []            // hidden by the last press, front to back
     private(set) var fullScreen: Set<UInt32> = []  // full-screen windows it met
-    private(set) var working = false               // the last press isn't over; a newer one takes its steps over, so it is one, not a count
     private var order: [Int32] = []                // windows as they lay before it, front to back
     private var leftUnhidden: Set<Int32> = []      // apps not hidden when it was over
     private var last = -Double.infinity
+    private var over = true                        // the last press has done all its steps
 
     // A press begins; true when it belongs to the one before.
     mutating func pressed(at now: Double) -> Bool {
-        let same = working || now - last < Self.quick
+        let same = now - last < Self.quick
         last = now
         return same
     }
@@ -39,10 +41,11 @@ struct Cleared {
     // remembered before is forgotten.
     @discardableResult
     mutating func hid(_ hid: [Int32], seen: [Int32], fullScreen fs: Set<UInt32>, same: Bool) -> Bool {
-        working = true
         // A repeated press meets only what came up again, and a press on a bare desktop with some windowless app started
-        // since hides nothing a person can see: both add to what the press before them hid.
-        let adds = same || seen.isEmpty && fs.isEmpty
+        // since hides nothing a person can see: both add to what the press before them hid. So does a press that meets
+        // only what the last one is still at (Finder's windows go a second or two after the rest).
+        let adds = same || seen.isEmpty && fs.isEmpty || !over && hid.isEmpty && seen.allSatisfy(order.contains)
+        over = false
         if !adds { apps = []; order = []; fullScreen = [] }
         fullScreen.formUnion(fs)
         order += seen.filter { !order.contains($0) }
@@ -51,9 +54,8 @@ struct Cleared {
     }
 
     // The press is over: `finder` when Finder's windows were minimized and can be put back.
-    mutating func finished(at now: Double, unhidden: Set<Int32>, finder: Int32?) {
-        working = false
-        last = max(last, now)
+    mutating func finished(unhidden: Set<Int32>, finder: Int32?) {
+        over = true
         leftUnhidden = unhidden
         if let finder { add([finder]) }
     }

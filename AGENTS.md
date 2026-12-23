@@ -43,6 +43,6 @@ Finder's route or `yellow.swift` goes into both.
   live only in `FullScreen`; a missing symbol turns the full-screen step off, nothing else. `cli.swift` looks up one more,
   `responsibility_get_pid_responsible_for_pid`, to tell a terminal from a double-click.
 - **A press with anything on screen hides, always**; windows come back by the shortcut only on a desktop that is bare, and
-  never by the second of two quick presses.
+  never by the second of two quick presses (under a second apart).
 - **Testing**: never press the shortcut on a working Mac; it hides everything. Use a test machine (`test/stage.sh`,
   with `test/probe` built first: `swiftc -o test/probe test/probe.swift`, `test/ytest` likewise).

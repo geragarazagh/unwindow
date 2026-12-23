@@ -291,7 +291,7 @@ enum FullScreen {
                             running = false
                             r.milliseconds = Int((CACurrentMediaTime() - start) * 1000)
                             let finder = finderWindows.isEmpty ? nil : NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == "com.apple.finder" }
-                            cleared.finished(at: CACurrentMediaTime(), unhidden: unhiddenApps(), finder: finder?.processIdentifier)
+                            cleared.finished(unhidden: unhiddenApps(), finder: finder?.processIdentifier)
                             done?(r)
                         }
                     }
