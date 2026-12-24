@@ -127,6 +127,10 @@ enum FullScreen {
     // busy to answer: a window not found then may still be there.
     @discardableResult static func find(pid: pid_t, windows: [UInt32], _ act: (AXUIElement) -> Void) -> Bool {
         guard let makeEl, let getWid else { return true }
+        // The app's main window gets its id by this question on whatever Space it is; the others: Reach.
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.25)
+        for name in [kAXMainWindowAttribute, kAXFocusedWindowAttribute] { var v: CFTypeRef?; AXUIElementCopyAttributeValue(app, name as CFString, &v) }
         var left = Set(windows)
         // An app that does not answer Accessibility would make each of up to 32,767 lookups wait for macOS's default
         // limit, and the press (`busy`) with it: every lookup is limited to 0.25 s and the whole scan to 3 s (a normal
@@ -161,8 +165,9 @@ enum FullScreen {
 // A window has the element id FullScreen.find looks for only after somebody has asked for it through Accessibility while it
 // was on the Space in view (AppKit gives the ids out then; 27.2, 2026-12-24). One nobody had asked about could not be found from
 // another Space: a window put in full screen by hand stayed there, and so did Finder's windows on other desktops. So the
-// windows in view are asked about whenever the Space or the front app changes. Only the list is asked for, nothing is kept.
-// Not reached: a full-screen window from before the app's start that has not been in view since.
+// windows in view are asked about whenever the Space or the front app changes, and once more when the animation or the launch
+// is over: asked in the middle of it an app answers with no windows (27.2). Only the list is asked for, nothing is kept.
+// Not reached: of an app's several full-screen windows from before our start, those not in view since.
 @MainActor enum Reach {
     nonisolated private static let queue = DispatchQueue(label: "reach", qos: .utility)
     nonisolated(unsafe) private static var finder: (pid: pid_t, observer: AXObserver)?   // touched on `queue` only
@@ -173,7 +178,7 @@ enum FullScreen {
         nc.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: nil) { n in
             guard let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication, app.processIdentifier != me else { return }
             let pid = app.processIdentifier, isFinder = app.bundleIdentifier == "com.apple.finder"
-            queue.async { ask(pid, isFinder: isFinder); if isFinder { watch(pid) } }
+            for s in [0, 1.5] { queue.asyncAfter(deadline: .now() + s) { ask(pid, isFinder: isFinder); if isFinder { watch(pid) } } }
         }
         all()
     }
@@ -182,7 +187,8 @@ enum FullScreen {
     static func again() { queue.async { drop() }; all() }
 
     // Every app with a window in view: a Split View has two.
-    private static func all() {
+    private static func all() { look(); onMain(after: 1.5) { look() } }
+    private static func look() {
         let pid = NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == "com.apple.finder" }?.processIdentifier
         windowOwners { owners in queue.async { for p in owners { ask(p, isFinder: p == pid) }; if let pid { watch(pid) } } }
     }
