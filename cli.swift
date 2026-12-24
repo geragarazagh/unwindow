@@ -122,7 +122,7 @@ private func wmClickMods() -> String {
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
     DispatchQueue.main.async {
-        Clear.run(prompt: false, mayReturn: false) { r in
+        Clear.run(prompt: false) { r in
             // Hiding is asynchronous on the window server's side: the count is taken a moment later, off the main
             // thread (both lists wait for the window server).
             DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.5) {

@@ -7,7 +7,7 @@ compatibility: "Apple silicon Mac with Unwindow installed (brew install geragara
 
 # Unwindow
 
-Hides every app on every Space, takes full-screen windows out of full screen, and leaves only the desktop: on its shortcut (⌃⌥Esc by default) or a ⌃⇧-click on any window's yellow minimise button. The same shortcut on the bare desktop brings back what the last press hid (after `clear` too); one app alone returns by a Dock click or ⌘Tab.
+Hides every app on every Space, takes full-screen windows out of full screen, and leaves only the desktop: on its shortcut (⌃⌥Esc by default) or a ⌃⇧-click on any window's yellow minimise button. Apps come back by a Dock click or ⌘Tab, not by Unwindow.
 
 ## Locate the CLI
 

@@ -1,7 +1,7 @@
 # AGENTS.md — Unwindow
 
 One shortcut (⌃⌥Esc by default), or a ⌃⇧-click on any window's yellow minimise button, hides every app on every Space,
-takes full-screen windows out of full screen and leaves only the desktop; the shortcut pressed again there brings them back, a Dock click or ⌘Tab one app. Plain Swift + AppKit + Carbon `RegisterEventHotKey`. No Xcode
+takes full-screen windows out of full screen and leaves only the desktop; apps come back by a Dock click or ⌘Tab. Plain Swift + AppKit + Carbon `RegisterEventHotKey`. No Xcode
 project; `./build` compiles directly with `swiftc`.
 
 A windowless edition with the same function, every setting an `unwindow-cli` command and silent updates, is a separate
@@ -13,7 +13,6 @@ Finder's route or `yellow.swift` goes into both.
 - `main.swift` — `Clear.run` (one press), `FullScreen` (the two undocumented calls, looked up with `dlsym`), Finder's
   windows minimized (its Minimize All through Accessibility, else AppleScript), the `App` delegate with the Minimize
   Button row.
-- `back.swift` — what a press on a bare desktop brings back: the decision and its memory, over plain numbers (no AppKit). `main.swift` keeps it in the settings (`cleared`): it outlives a restart and is shared with `unwindow-cli clear`.
 - `yellow.swift` — the yellow-button click: an active `CGEventTap` on the mouse on its own thread, Accessibility
   hit-testing for `AXMinimizeButton`, the click swallowed; the modifiers (default ⌃⇧, «Off» possible) in UserDefaults
   `clickMods`.
@@ -39,6 +38,6 @@ Finder's route or `yellow.swift` goes into both.
 - **Undocumented calls**: `CGSMainConnectionID`, `CGSCopyManagedDisplaySpaces`, `_AXUIElementCreateWithRemoteToken`, `_AXUIElementGetWindow`
   live only in `FullScreen`; a missing symbol turns the full-screen step off, nothing else. `cli.swift` looks up one more,
   `responsibility_get_pid_responsible_for_pid`, to tell a terminal from a double-click.
-- **A press with anything on screen hides, always**; windows come back by the shortcut only on a desktop that is bare, and
-  never by the second of two quick presses (under a second apart).
+- **Nothing comes back by the shortcut**: every press only hides; apps return the usual macOS ways. A return by a second press
+  was built and taken out before any release (2026-12-24).
 - **Testing**: never press the shortcut on a working Mac; it hides everything. Use a test machine.
