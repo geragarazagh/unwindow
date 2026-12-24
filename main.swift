@@ -171,30 +171,42 @@ enum FullScreen {
         let nc = NSWorkspace.shared.notificationCenter
         nc.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: nil) { _ in MainActor.assumeIsolated { all() } }
         nc.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: nil) { n in
-            guard let pid = (n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier, pid != me else { return }
-            queue.async { ask(pid) }
+            guard let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication, app.processIdentifier != me else { return }
+            let pid = app.processIdentifier, isFinder = app.bundleIdentifier == "com.apple.finder"
+            queue.async { ask(pid, isFinder: isFinder); if isFinder { watch(pid) } }
         }
         all()
     }
 
+    // Accessibility was given or taken: what was asked or listened for without it counts for nothing.
+    static func again() { queue.async { drop() }; all() }
+
     // Every app with a window in view: a Split View has two.
     private static func all() {
-        Clear.spaceChanged = true
         let pid = NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == "com.apple.finder" }?.processIdentifier
-        windowOwners { owners in queue.async { for p in owners { ask(p) }; if let pid { watch(pid) } } }
+        windowOwners { owners in queue.async { for p in owners { ask(p, isFinder: p == pid) }; if let pid { watch(pid) } } }
     }
 
-    nonisolated private static func ask(_ pid: pid_t) {
+    nonisolated private static func ask(_ pid: pid_t, isFinder: Bool) {
         guard AXIsProcessTrusted() else { return }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.25)
         var v: CFTypeRef?
         AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &v)
+        guard isFinder else { return }
+        let ids = ((v as? [AXUIElement]) ?? []).compactMap(FullScreen.id)
+        onMain { Clear.foundAfterAll.formUnion(ids) }
+    }
+
+    nonisolated private static func drop() {
+        if let old = finder { CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(old.observer), .commonModes) }
+        finder = nil
     }
 
     // A new Finder window left behind by a swipe to another desktop: Finder names it itself while somebody listens for it.
     nonisolated private static func watch(_ pid: pid_t) {
         guard finder?.pid != pid, AXIsProcessTrusted() else { return }
+        drop()
         var made: AXObserver?
         guard AXObserverCreate(pid, { _, _, _, _ in }, &made) == .success, let made else { return }
         let app = AXUIElementCreateApplication(pid)
@@ -443,9 +455,9 @@ enum FullScreen {
     // Finder's Minimize All reaches the windows of this Space only (27.2, four desktops); the ones on other desktops are found
     // like the full-screen ones and minimized one by one, unseen. The list of windows tells whether there may be any: Finder's
     // minimized ones and its own helpers (30 and 64 pt high) stand in it too, so what a search has shown to be none is not searched for again
-    // until the Space changes: a window that has been in view can be found from then on (Reach).
+    // unless it comes into view after all (Reach).
     nonisolated(unsafe) static var noWindows: Set<UInt32> = []   // touched by one press at a time (finderRunning)
-    static var spaceChanged = false
+    static var foundAfterAll: Set<UInt32> = []
     // True when it minimized any.
     nonisolated static func minimizeElsewhere(_ pid: pid_t) -> Bool {
         let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
@@ -489,7 +501,7 @@ enum FullScreen {
             let pid = f.processIdentifier, here = owners.contains(pid)
             if AXIsProcessTrusted() {
                 finderRunning = true
-                if spaceChanged { spaceChanged = false; noWindows = [] }
+                noWindows.subtract(foundAfterAll); foundAfterAll = []
                 DispatchQueue.global(qos: .userInitiated).async {
                     let result = here ? minimizeAllFinder(pid) : .some
                     let elsewhere = minimizeElsewhere(pid)

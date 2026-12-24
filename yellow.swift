@@ -94,6 +94,7 @@ import Carbon.HIToolbox
     func remake() {
         if running { YellowTap.stop() }
         start()
+        Reach.again()
     }
 
     // On macOS 27 a running process keeps the answer it got first: AXIsProcessTrusted stays false after the grant, and

@@ -32,7 +32,7 @@ Finder's route or `yellow.swift` goes into both.
 
 - **Permissions**: the shortcut needs none (Carbon hot key, not an event tap). Accessibility (asked on demand: when the
   Minimize Button modifiers are picked, once, at the first press that needs it) runs the yellow-button tap,
-  takes full-screen windows out of full screen and presses Finder's Minimize All; without it everything else is still
+  takes full-screen windows out of full screen, asks the apps in view for their window lists (`Reach`) and presses Finder's Minimize All; without it everything else is still
   hidden and a yellow-button click minimizes as usual. No Input Monitoring. Automation (Finder) only as the fallback for
   Finder's windows, without Accessibility or when Minimize All did not work (Finder can't be hidden: it comes forward and shows its windows again); the
   hardened runtime needs the `com.apple.security.automation.apple-events` entitlement for it (`./build` adds it).
