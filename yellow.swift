@@ -166,6 +166,7 @@ enum YellowTap {
     nonisolated(unsafe) static var onClick: (() -> Void)?
     nonisolated(unsafe) static var onOff: (() -> Void)?
     nonisolated(unsafe) static var swallowing = false   // the rest of a click whose mouse-down was taken
+    nonisolated(unsafe) static var button: AXUIElement?   // the button of that click
     static let mask: UInt64 = CGEventFlags([.maskControl, .maskAlternate, .maskShift, .maskCommand]).rawValue
 
     // A Thread subclass, not Thread { }: the closure form hands its block to the new thread, where `leaks` no longer
@@ -212,17 +213,20 @@ enum YellowTap {
         case .leftMouseDown:
             YellowTap.swallowing = false
             let want = YellowTap.wanted.load()
-            guard want != 0, event.flags.rawValue & YellowTap.mask == want, YellowTap.isMinimizeButton(at: event.location) == true else {
+            guard want != 0, event.flags.rawValue & YellowTap.mask == want, let el = YellowTap.minimizeButton(at: event.location).button else {
                 return Unmanaged.passUnretained(event)
             }
             YellowTap.swallowing = true
+            YellowTap.button = el
             return nil
         case .leftMouseDragged, .leftMouseUp:
             if YellowTap.swallowing {
                 if type == .leftMouseUp {
                     YellowTap.swallowing = false
                     // Moved off the button: nothing. No answer from a busy app is no «moved off».
-                    if YellowTap.isMinimizeButton(at: event.location) != false { YellowTap.onClick?() }
+                    let there = YellowTap.minimizeButton(at: event.location)
+                    if there.button != nil || !there.answered { YellowTap.onClick?(); YellowTap.minimizeUnhidden() }
+                    YellowTap.button = nil
                 }
                 return nil
             }
@@ -235,20 +239,29 @@ enum YellowTap {
     // What is under the pointer, asked of Accessibility with a short limit: an app that does not answer costs 0.25 s.
     // AXUIElementSetMessagingTimeout on the system-wide element sets the process-wide default, so reset it to 0
     // immediately after the hit test and scope the 0.25 s limit to the returned element.
-    // nil: it did not answer in time.
-    static func isMinimizeButton(at p: CGPoint) -> Bool? {
+    // The button, if it is one; `answered` is false when it did not answer in time.
+    static func minimizeButton(at p: CGPoint) -> (button: AXUIElement?, answered: Bool) {
         let sys = AXUIElementCreateSystemWide()
         var el: AXUIElement?
         AXUIElementSetMessagingTimeout(sys, 0.25)
         let err = AXUIElementCopyElementAtPosition(sys, Float(p.x), Float(p.y), &el)
         AXUIElementSetMessagingTimeout(sys, 0)
-        guard err == .success, let el else { return err == .cannotComplete ? nil : false }
+        guard err == .success, let el else { return (nil, err != .cannotComplete) }
         AXUIElementSetMessagingTimeout(el, 0.25)
         var pid: pid_t = 0
-        if AXUIElementGetPid(el, &pid) == .success, pid == getpid() { return false }
+        if AXUIElementGetPid(el, &pid) == .success, pid == getpid() { return (nil, true) }
         var sub: CFTypeRef?
         let got = AXUIElementCopyAttributeValue(el, kAXSubroleAttribute as CFString, &sub)
-        guard got == .success else { return got == .cannotComplete ? nil : false }
-        return (sub as? String) == (kAXMinimizeButtonSubrole as String)
+        guard got == .success else { return (nil, got != .cannotComplete) }
+        return ((sub as? String) == (kAXMinimizeButtonSubrole as String) ? el : nil, true)
+    }
+
+    // An app with no Dock icon is not hidden by a press (it would have no easy way back), so its window, whose own yellow
+    // button was clicked, stayed as if the click were lost: that window is minimised, as the button says.
+    static func minimizeUnhidden() {
+        guard let el = button else { return }
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(el, &pid) == .success, NSRunningApplication(processIdentifier: pid)?.activationPolicy != .regular else { return }
+        AXUIElementPerformAction(el, kAXPressAction as CFString)
     }
 }

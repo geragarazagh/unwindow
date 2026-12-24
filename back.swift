@@ -13,15 +13,22 @@
 //   for, when it was so after the last press too: a full-screen window left without Accessibility, a windowless app that
 //   doesn't take the hiding.
 
-struct Cleared {
+struct Cleared: Codable {
     static let quick = 1.0
 
     private(set) var apps: [Int32] = []            // hidden by the last press, front to back
     private(set) var fullScreen: Set<UInt32> = []  // full-screen windows it met
     private var order: [Int32] = []                // windows as they lay before it, front to back
     private var leftUnhidden: Set<Int32> = []      // apps not hidden when it was over
+    private var left: Set<Int32> = []              // of all of them, those whose windows were still on this Space then
     private var last = -Double.infinity
     private var over = true                        // the last press has done all its steps
+    private enum CodingKeys: CodingKey { case apps, fullScreen, order, leftUnhidden, left }   // what outlives the process (main.swift)
+
+    // What was kept in the settings takes the place of what is here; `alive` drops the processes that are gone.
+    mutating func replace(with s: Cleared, alive: (Int32) -> Bool) {
+        apps = s.apps.filter(alive); order = s.order; fullScreen = s.fullScreen; leftUnhidden = s.leftUnhidden; left = s.left; over = true
+    }
 
     // A press begins; true when it belongs to the one before.
     mutating func pressed(at now: Double) -> Bool {
@@ -44,7 +51,11 @@ struct Cleared {
         // A repeated press meets only what came up again, and a press on a bare desktop with some windowless app started
         // since hides nothing a person can see: both add to what the press before them hid. So does a press that meets
         // only what the last one is still at (Finder's windows go a second or two after the rest).
+        // Or one that meets only what the last one could not get rid of: an app that refuses to hide, Finder with a question
+        // open. Counted as new, each press on them forgot everything hidden before.
+        let new = hid.filter { !leftUnhidden.contains($0) }
         let adds = same || seen.isEmpty && fs.isEmpty || !over && hid.isEmpty && seen.allSatisfy(order.contains)
+            || fs.isSubset(of: fullScreen) && new.isEmpty && seen.allSatisfy(left.contains)
         over = false
         if !adds { apps = []; order = []; fullScreen = [] }
         fullScreen.formUnion(fs)
@@ -54,9 +65,11 @@ struct Cleared {
     }
 
     // The press is over: `finder` when Finder's windows were minimized and can be put back.
-    mutating func finished(unhidden: Set<Int32>, finder: Int32?) {
+    // `onScreen`: whose windows are still here all the same.
+    mutating func finished(unhidden: Set<Int32>, onScreen: Set<Int32>, finder: Int32?) {
         over = true
         leftUnhidden = unhidden
+        left = onScreen
         if let finder { add([finder]) }
     }
 

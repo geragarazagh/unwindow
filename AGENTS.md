@@ -13,7 +13,7 @@ Finder's route or `yellow.swift` goes into both.
 - `main.swift` — `Clear.run` (one press), `FullScreen` (the two undocumented calls, looked up with `dlsym`), Finder's
   windows minimized (its Minimize All through Accessibility, else AppleScript), the `App` delegate with the Minimize
   Button row.
-- `back.swift` — what a press on a bare desktop brings back: the decision and its memory, over plain numbers (no AppKit).
+- `back.swift` — what a press on a bare desktop brings back: the decision and its memory, over plain numbers (no AppKit). `main.swift` keeps it in the settings (`cleared`): it outlives a restart and is shared with `unwindow-cli clear`.
 - `yellow.swift` — the yellow-button click: an active `CGEventTap` on the mouse on its own thread, Accessibility
   hit-testing for `AXMinimizeButton`, the click swallowed; the modifiers (default ⌃⇧, «Off» possible) in UserDefaults
   `clickMods`.

@@ -76,7 +76,9 @@ private func title(_ s: Shortcut) -> String {
 }
 
 // Shortcuts every app has: taken, they would clear the screen where a copy or a quit was meant.
+// With one modifier alone nearly every key is somebody's (⌘R, ⌘←, ⌃C in a terminal, ⌥2 a character), but for the function keys.
 private func usedByApps(_ s: Shortcut) -> Bool {
+    if [cmdKey, optionKey, controlKey].contains(s.mods) && functionKeys[s.key] == nil { return true }
     guard s.mods == cmdKey || s.mods == cmdKey | shiftKey else { return false }
     return s.key == kVK_Return || "CVXZASQWNOPFTHM,`".contains(keyName(s.key))   // by the letter in the Latin layout, as on Dvorak or AZERTY
 }
@@ -101,11 +103,15 @@ func startInBackgroundIfAtLogin() {
     guard Array(CommandLine.arguments.dropFirst()) == ["--login"] else { return }   // exactly what the LaunchAgent passes: `unwindow-cli clear --login` must not start the app instead
     let me = ProcessInfo.processInfo.processIdentifier
     if !NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "").contains(where: { $0.processIdentifier != me }) {
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        p.arguments = ["-g", Bundle.main.bundlePath, "--args", "--background"]
-        try? p.run()
-        p.waitUntilExit()
+        // At login macOS may still be too busy to open anything: asked again, since nobody would see that the app is missing.
+        for i in 0..<5 {
+            if i > 0 { sleep(2) }
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+            p.arguments = ["-g", Bundle.main.bundlePath, "--args", "--background"]
+            if (try? p.run()) != nil { p.waitUntilExit(); if p.terminationStatus == 0 { exit(0) } }
+        }
+        exit(1)
     }
     exit(0)
 }
