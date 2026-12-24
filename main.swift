@@ -255,6 +255,7 @@ enum FullScreen {
         returning = finderRunning   // what it still takes away comes back at its end
         stopSettle()   // it hides every app that comes up
         let (pids, front) = cleared.take()
+        keep(owed); owed = []
         let windows = finderWindows, finder = NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == "com.apple.finder" }?.processIdentifier
         finderWindows = []
         save()
@@ -271,6 +272,7 @@ enum FullScreen {
     private static var returning = false            // the windows were brought back while Finder's were still being minimized
     private static let presses = YellowTap.Flags()  // counts the presses: a new one ends the bringing back
     private static var script: Process?
+    private static var owed: [UInt32] = []          // windows such a press cut off: they come back with the ones it takes itself
 
     // One by one, each waits for the Dock. A press meanwhile ends it; the windows it did not reach stay remembered.
     private static func showFinder(_ windows: [UInt32], _ finder: pid_t) {
@@ -285,7 +287,10 @@ enum FullScreen {
                         end try
                     end repeat
                 end tell
-                """) { _ in showing -= 1; script = nil }
+                """) { _ in
+                showing -= 1; script = nil
+                if presses.load() != press { owed += windows }   // cut short: which ones it did not reach is not known
+            }
             return
         }
         DispatchQueue.global(qos: .userInitiated).async {
@@ -304,7 +309,7 @@ enum FullScreen {
                 AXUIElementSetMessagingTimeout(w, 1)
                 AXUIElementSetAttributeValue(w, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
             }
-            onMain { showing -= 1; keep(left.reversed()) }
+            onMain { showing -= 1; owed += left.reversed() }
         }
     }
 
@@ -388,6 +393,7 @@ enum FullScreen {
                             stopSettle()
                             running = false
                             r.milliseconds = Int((CACurrentMediaTime() - start) * 1000)
+                            keep(owed); owed = []
                             let finder = finderWindows.isEmpty ? nil : NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == "com.apple.finder" }
                             // An app the person opened meanwhile is not one that would not go.
                             cleared.finished(unhidden: unhiddenApps().subtracting(returned), onScreen: still.subtracting(returned), finder: finder?.processIdentifier)
@@ -538,7 +544,7 @@ enum FullScreen {
 
     // Finder's Minimize All reaches the windows of this Space only (27.2, four desktops); the ones on other desktops are found
     // like the full-screen ones and minimized one by one, unseen. The list of windows tells whether there may be any: Finder's
-    // minimized ones and its own helpers stand in it too, so what a search has shown to be none is not searched for again.
+    // minimized ones and its own helpers (30 and 64 pt high) stand in it too, so what a search has shown to be none is not searched for again.
     nonisolated(unsafe) static var noWindows: Set<UInt32> = []   // touched by one press at a time (finderRunning)
     nonisolated static func minimizeElsewhere(_ pid: pid_t) -> [UInt32] {
         let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
@@ -549,7 +555,7 @@ enum FullScreen {
         let here = Set(((known as? [AXUIElement]) ?? []).compactMap(FullScreen.id))   // this Space's and the minimized ones
         let maybe = list.compactMap { w -> UInt32? in
             guard (w[kCGWindowLayer as String] as? Int) == 0, (w[kCGWindowOwnerPID as String] as? pid_t) == pid, (w[kCGWindowIsOnscreen as String] as? Bool) != true,
-                  (w[kCGWindowAlpha as String] as? Double ?? 0) > 0, (w[kCGWindowBounds as String] as? [String: Double])?["Height"] ?? 0 > 80, let id = (w[kCGWindowNumber as String] as? Int).flatMap(UInt32.init(exactly:)) else { return nil }
+                  (w[kCGWindowAlpha as String] as? Double ?? 0) > 0, (w[kCGWindowBounds as String] as? [String: Double])?["Height"] ?? 0 > 70, let id = (w[kCGWindowNumber as String] as? Int).flatMap(UInt32.init(exactly:)) else { return nil }
             return here.contains(id) || noWindows.contains(id) ? nil : id
         }
         if maybe.isEmpty { return [] }
