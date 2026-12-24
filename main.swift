@@ -158,6 +158,53 @@ enum FullScreen {
     }
 }
 
+// A window has the element id FullScreen.find looks for only after somebody has asked for it through Accessibility while it
+// was on the Space in view (AppKit gives the ids out then; 27.2, 2026-12-24). One nobody had asked about could not be found from
+// another Space: a window put in full screen by hand stayed there, and so did Finder's windows on other desktops. So the
+// windows in view are asked about whenever the Space or the front app changes. Only the list is asked for, nothing is kept.
+// Not reached: a full-screen window from before the app's start that has not been in view since.
+@MainActor enum Reach {
+    nonisolated private static let queue = DispatchQueue(label: "reach", qos: .utility)
+    nonisolated(unsafe) private static var finder: (pid: pid_t, observer: AXObserver)?   // touched on `queue` only
+
+    static func start() {
+        let nc = NSWorkspace.shared.notificationCenter
+        nc.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: nil) { _ in MainActor.assumeIsolated { all() } }
+        nc.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: nil) { n in
+            guard let pid = (n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier, pid != me else { return }
+            queue.async { ask(pid) }
+        }
+        all()
+    }
+
+    // Every app with a window in view: a Split View has two.
+    private static func all() {
+        Clear.spaceChanged = true
+        let pid = NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == "com.apple.finder" }?.processIdentifier
+        windowOwners { owners in queue.async { for p in owners { ask(p) }; if let pid { watch(pid) } } }
+    }
+
+    nonisolated private static func ask(_ pid: pid_t) {
+        guard AXIsProcessTrusted() else { return }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.25)
+        var v: CFTypeRef?
+        AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &v)
+    }
+
+    // A new Finder window left behind by a swipe to another desktop: Finder names it itself while somebody listens for it.
+    nonisolated private static func watch(_ pid: pid_t) {
+        guard finder?.pid != pid, AXIsProcessTrusted() else { return }
+        var made: AXObserver?
+        guard AXObserverCreate(pid, { _, _, _, _ in }, &made) == .success, let made else { return }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 1)
+        guard AXObserverAddNotification(made, app, kAXWindowCreatedNotification as CFString, nil) == .success else { return }
+        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(made), .commonModes)
+        finder = (pid, made)
+    }
+}
+
 @MainActor enum Clear {
     static var busy = false
     // Temporary observer that catches an app macOS rebounds into the foreground right after all regular apps hide
@@ -395,8 +442,10 @@ enum FullScreen {
 
     // Finder's Minimize All reaches the windows of this Space only (27.2, four desktops); the ones on other desktops are found
     // like the full-screen ones and minimized one by one, unseen. The list of windows tells whether there may be any: Finder's
-    // minimized ones and its own helpers (30 and 64 pt high) stand in it too, so what a search has shown to be none is not searched for again.
+    // minimized ones and its own helpers (30 and 64 pt high) stand in it too, so what a search has shown to be none is not searched for again
+    // until the Space changes: a window that has been in view can be found from then on (Reach).
     nonisolated(unsafe) static var noWindows: Set<UInt32> = []   // touched by one press at a time (finderRunning)
+    static var spaceChanged = false
     // True when it minimized any.
     nonisolated static func minimizeElsewhere(_ pid: pid_t) -> Bool {
         let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
@@ -440,6 +489,7 @@ enum FullScreen {
             let pid = f.processIdentifier, here = owners.contains(pid)
             if AXIsProcessTrusted() {
                 finderRunning = true
+                if spaceChanged { spaceChanged = false; noWindows = [] }
                 DispatchQueue.global(qos: .userInitiated).async {
                     let result = here ? minimizeAllFinder(pid) : .some
                     let elsewhere = minimizeElsewhere(pid)
@@ -545,6 +595,7 @@ enum FullScreen {
             w.showHint()
         }
         y.start()
+        Reach.start()
     }
 
     func applicationShouldHandleReopen(_ a: NSApplication, hasVisibleWindows: Bool) -> Bool {

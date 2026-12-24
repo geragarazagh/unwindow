@@ -10,7 +10,8 @@ Finder's route or `yellow.swift` goes into both.
 
 ## Architecture
 
-- `main.swift` — `Clear.run` (one press), `FullScreen` (the two undocumented calls, looked up with `dlsym`), Finder's
+- `main.swift` — `Clear.run` (one press), `FullScreen` (the two undocumented calls, looked up with `dlsym`), `Reach` (asks the
+  windows in view for their element ids, without which a full-screen window cannot be found from another Space), Finder's
   windows minimized (its Minimize All through Accessibility, else AppleScript), the `App` delegate with the Minimize
   Button row.
 - `yellow.swift` — the yellow-button click: an active `CGEventTap` on the mouse on its own thread, Accessibility
