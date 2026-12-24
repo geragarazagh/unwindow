@@ -1,5 +1,5 @@
 // The yellow button: holding the chosen modifiers (⌃⇧ by default) and clicking any window's minimise button clears the
-// screen as one press of the shortcut does, and that window is not minimised on its own.
+// screen as one press of the shortcut does, and that window is not minimised on its own (but for an app with no Dock icon).
 //
 // Why it is built this way (measured 2026-12-04 in test machines, macOS 27.2 and 13.7.4, every single modifier and
 // every pair clicked on TextEdit's yellow button, the window in front and behind):

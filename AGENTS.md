@@ -30,13 +30,13 @@ Finder's route or `yellow.swift` goes into both.
 ## Invariants
 
 - **Permissions**: the shortcut needs none (Carbon hot key, not an event tap). Accessibility (asked on demand: when the
-  Minimize Button modifiers are picked, at the first press, at the first full-screen window) runs the yellow-button tap,
+  Minimize Button modifiers are picked, once, at the first press that needs it) runs the yellow-button tap,
   takes full-screen windows out of full screen and presses Finder's Minimize All; without it everything else is still
   hidden and a yellow-button click minimizes as usual. No Input Monitoring. Automation (Finder) only as the fallback for
   Finder's windows, without Accessibility or when Minimize All did not work (Finder can't be hidden: it comes forward and shows its windows again); the
   hardened runtime needs the `com.apple.security.automation.apple-events` entitlement for it (`./build` adds it).
 - **Undocumented calls**: `CGSMainConnectionID`, `CGSCopyManagedDisplaySpaces`, `_AXUIElementCreateWithRemoteToken`, `_AXUIElementGetWindow`
-  live only in `FullScreen`; a missing symbol turns the full-screen step off, nothing else. `cli.swift` looks up one more,
+  live only in `FullScreen`; a missing symbol turns off the full-screen step and the one for Finder's windows on other desktops, nothing else. `cli.swift` looks up one more,
   `responsibility_get_pid_responsible_for_pid`, to tell a terminal from a double-click.
 - **Nothing comes back by the shortcut**: every press only hides; apps return the usual macOS ways. A return by a second press
   was built and taken out before any release (2026-12-24).
