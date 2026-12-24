@@ -121,7 +121,7 @@ import Carbon.HIToolbox
     // `open` waits for this process to be gone: two copies would hold the shortcut at once.
     private func restart() {
         // Not in the middle of a press: Finder's windows would stay.
-        if Clear.running || Clear.finderRunning { onMain(after: 0.5) { self.restart() }; return }
+        if Clear.atWork { onMain(after: 0.5) { self.restart() }; return }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
         p.arguments = ["-c", "while /bin/kill -0 $0 2>/dev/null; do /bin/sleep 0.1; done; exec /usr/bin/open -g \"$@\"", "\(getpid())", Bundle.main.bundlePath]

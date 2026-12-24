@@ -21,7 +21,7 @@
 // - A modal alert an app shows while it launches (Music's «Choose Library») can't be hidden.
 //
 // No network except Sparkle's daily update check, no logs, no files; the app keeps only its shortcut, the yellow-button
-// modifiers, whether it asked for Accessibility and the "launched" flag of its window, in UserDefaults.
+// modifiers, what the last press hid (process and window numbers), whether it asked for Accessibility and the "launched" flag of its window, in UserDefaults.
 
 import AppKit
 import ApplicationServices
@@ -252,6 +252,7 @@ enum FullScreen {
     // thread: each waits for the Dock's animation.
     private static func bringBack() {
         settleGeneration += 1
+        returning = finderRunning   // what it still takes away comes back at its end
         stopSettle()   // it hides every app that comes up
         let (pids, front) = cleared.take()
         let windows = finderWindows, finder = NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == "com.apple.finder" }?.processIdentifier
@@ -261,9 +262,22 @@ enum FullScreen {
             if let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated, app.isHidden { app.unhide() }
         }
         if let front, let app = NSRunningApplication(processIdentifier: front), !app.isTerminated { app.activate(options: []) }
-        guard !windows.isEmpty, let finder else { return }
+        if !windows.isEmpty, let finder { showFinder(windows, finder) }
+    }
+
+    static var running = false   // a press is under way, Finder's windows included
+    static var atWork: Bool { running || finderRunning || showing > 0 }   // no time to quit (yellow.swift, updates)
+    private static var showing = 0
+    private static var returning = false            // the windows were brought back while Finder's were still being minimized
+    private static let presses = YellowTap.Flags()  // counts the presses: a new one ends the bringing back
+    private static var script: Process?
+
+    // One by one, each waits for the Dock. A press meanwhile ends it; the windows it did not reach stay remembered.
+    private static func showFinder(_ windows: [UInt32], _ finder: pid_t) {
+        showing += 1
+        let press = presses.load()
         if !AXIsProcessTrusted() {
-            runScript("""
+            script = runScript("""
                 tell application "Finder"
                     repeat with i in {\(windows.reversed().map(String.init).joined(separator: ", "))}
                         try
@@ -271,7 +285,7 @@ enum FullScreen {
                         end try
                     end repeat
                 end tell
-                """) { _ in }
+                """) { _ in showing -= 1; script = nil }
             return
         }
         DispatchQueue.global(qos: .userInitiated).async {
@@ -283,12 +297,18 @@ enum FullScreen {
             for w in (list as? [AXUIElement]) ?? [] { if let id = FullScreen.id(w) { found[id] = w } }
             let rest = windows.filter { found[$0] == nil }
             if !rest.isEmpty { FullScreen.find(pid: finder, windows: rest) { if let id = FullScreen.id($0) { found[id] = $0 } } }
-            for w in windows.reversed().compactMap({ found[$0] }) {
+            var left = Array(windows.reversed())
+            while let id = left.first, presses.load() == press {
+                left.removeFirst()
+                guard let w = found[id] else { continue }
                 AXUIElementSetMessagingTimeout(w, 1)
                 AXUIElementSetAttributeValue(w, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
             }
+            onMain { showing -= 1; keep(left.reversed()) }
         }
     }
+
+    private static func keep(_ windows: [UInt32]) { finderWindows += windows.filter { !finderWindows.contains($0) } }
 
     private static var returned: Set<pid_t> = []   // apps brought to the front after the settle window: by the person
     private static var lastHide: CFTimeInterval = 0
@@ -300,8 +320,6 @@ enum FullScreen {
             MainActor.assumeIsolated { if settleGeneration == generation, CACurrentMediaTime() - lastHide > 0.3, let pid { returned.insert(pid) } }
         })
     }
-
-    static var running = false   // a press is under way, Finder's windows included (yellow.swift, restart)
 
     // One press. `done` gets what happened once everything is hidden (at once, or after the full-screen exits).
     // `mayReturn`: false when there was a window to get rid of that the lists don't count (Unwindow's own, or one of a
@@ -339,6 +357,9 @@ enum FullScreen {
 
     static func press(_ fs: [(key: pid_t, value: [UInt32])], _ others: [NSRunningApplication], seen: [pid_t], same: Bool,
                       start: CFTimeInterval, prompt: Bool, done: ((ClearResult) -> Void)?) {
+        returning = false
+        presses.store(presses.load() + 1)
+        script?.terminate()
         var r = ClearResult()
         var asking = false   // macOS's question about Accessibility is up: the one about Finder waits for another press
         r.fullScreenWindows = fs.reduce(0) { $0 + $1.value.count }
@@ -528,7 +549,7 @@ enum FullScreen {
         let here = Set(((known as? [AXUIElement]) ?? []).compactMap(FullScreen.id))   // this Space's and the minimized ones
         let maybe = list.compactMap { w -> UInt32? in
             guard (w[kCGWindowLayer as String] as? Int) == 0, (w[kCGWindowOwnerPID as String] as? pid_t) == pid, (w[kCGWindowIsOnscreen as String] as? Bool) != true,
-                  (w[kCGWindowAlpha as String] as? Double ?? 0) > 0, let id = (w[kCGWindowNumber as String] as? Int).flatMap(UInt32.init(exactly:)) else { return nil }
+                  (w[kCGWindowAlpha as String] as? Double ?? 0) > 0, (w[kCGWindowBounds as String] as? [String: Double])?["Height"] ?? 0 > 80, let id = (w[kCGWindowNumber as String] as? Int).flatMap(UInt32.init(exactly:)) else { return nil }
             return here.contains(id) || noWindows.contains(id) ? nil : id
         }
         if maybe.isEmpty { return [] }
@@ -558,12 +579,15 @@ enum FullScreen {
                     let elsewhere = minimizeElsewhere(pid)
                     onMain {
                         finderRunning = false
-                        finderWindows += elsewhere
+                        let failed: Bool, open: [UInt32], all: Bool
                         switch result {
-                        case .failed: minimizeFinderByScript(pid, then: then)
-                        case .gone(let open): finderWindows += open; then(true)
-                        case .some(let open): finderWindows += open; then(false)
+                        case .failed: (failed, open, all) = (true, [], false)
+                        case .gone(let w): (failed, open, all) = (false, w, true)
+                        case .some(let w): (failed, open, all) = (false, w, false)
                         }
+                        if returning { returning = false; showFinder(open + elsewhere, pid); return }
+                        keep(open + elsewhere)
+                        if failed { minimizeFinderByScript(pid, then: then) } else { then(all) }
                     }
                 }
                 return
@@ -595,12 +619,14 @@ enum FullScreen {
             return taken
             """) { out in
             finderRunning = false
-            finderWindows += out.split(whereSeparator: { !$0.isNumber }).compactMap { UInt32($0) }.filter { !finderWindows.contains($0) }
+            let taken = out.split(whereSeparator: { !$0.isNumber }).compactMap { UInt32($0) }
+            if returning { returning = false; showFinder(taken, pid); return }
+            keep(taken)
             windowOwners { then(!$0.contains(pid)) }   // the script swallows its errors: looked at
         }
     }
 
-    private static func runScript(_ text: String, then: @escaping @MainActor (String) -> Void) {
+    @discardableResult private static func runScript(_ text: String, then: @escaping @MainActor (String) -> Void) -> Process? {
         let p = Process(), pipe = Pipe()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
         p.arguments = ["-e", text]
@@ -611,8 +637,9 @@ enum FullScreen {
             let out = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
             onMain { then(out) }
         }
-        do { try p.run() } catch { then(""); return }
+        do { try p.run() } catch { then(""); return nil }
         DispatchQueue.global().asyncAfter(deadline: .now() + 20) { if p.isRunning { p.terminate() } }
+        return p
     }
 }
 
